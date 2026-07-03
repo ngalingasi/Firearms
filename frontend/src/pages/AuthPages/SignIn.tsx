@@ -6,8 +6,8 @@ export default function SignIn() {
   return (
     <>
       <PageMeta
-        title="Sign In – ICDV Management"
-        description="ICDV Management"
+        title="Sign In – Firearm Training Management System"
+        description="Firearm Training Management System"
       />
       <AuthLayout>
         <SignInForm />

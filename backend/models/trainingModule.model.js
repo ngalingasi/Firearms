@@ -15,18 +15,28 @@ const FROM_JOINS = `
   LEFT JOIN syllabuses  s  ON s.syllabus_id      = m.syllabus_id
   LEFT JOIN topics      t  ON t.topic_id         = m.topic_id`;
 
+const assertCodeAvailable = async (code, excludeId = null) => {
+  if (!code) return;
+  const params = [code];
+  let sql = 'SELECT module_id FROM training_modules WHERE code=?';
+  if (excludeId) { sql += ' AND module_id<>?'; params.push(excludeId); }
+  const dup = await query(sql, params);
+  if (dup.length) throw new ApiError(httpStatus.BAD_REQUEST, 'A training module with this code already exists');
+};
+
 const createTrainingModule = async (body, creatorId) => {
   const {
-    name, description = null, mask_weight = null, weapon_type_id = null,
+    code = null, name, description = null, mask_weight = null, weapon_type_id = null,
     syllabus_id = null, topic_id = null, is_active = true,
   } = body;
   if (!name) throw new ApiError(httpStatus.BAD_REQUEST, 'name is required');
+  await assertCodeAvailable(code);
 
   const r = await query(
     `INSERT INTO training_modules
-       (name, description, mask_weight, weapon_type_id, syllabus_id, topic_id, is_active, created_by)
-     VALUES (?,?,?,?,?,?,?,?)`,
-    [name, description, mask_weight, weapon_type_id, syllabus_id, topic_id, is_active ? 1 : 0, creatorId]
+       (code, name, description, mask_weight, weapon_type_id, syllabus_id, topic_id, is_active, created_by)
+     VALUES (?,?,?,?,?,?,?,?,?)`,
+    [code, name, description, mask_weight, weapon_type_id, syllabus_id, topic_id, is_active ? 1 : 0, creatorId]
   );
   return getTrainingModuleById(r.insertId);
 };
@@ -37,7 +47,7 @@ const getTrainingModules = async ({ page, limit, weapon_type_id, syllabus_id, is
   if (weapon_type_id !== undefined) { where += ' AND m.weapon_type_id=?'; params.push(weapon_type_id); }
   if (syllabus_id !== undefined)    { where += ' AND m.syllabus_id=?';    params.push(syllabus_id); }
   if (is_active !== undefined)      { where += ' AND m.is_active=?';      params.push(is_active ? 1 : 0); }
-  if (search)                       { where += ' AND m.name LIKE ?';      params.push(`%${search}%`); }
+  if (search)                       { where += ' AND (m.name LIKE ? OR m.code LIKE ?)'; params.push(`%${search}%`, `%${search}%`); }
 
   const [{ total }] = await query(`SELECT COUNT(*) AS total ${FROM_JOINS} WHERE ${where}`, params);
   const rows = await query(
@@ -55,11 +65,12 @@ const getTrainingModuleById = async (id) => {
 
 const updateTrainingModule = async (id, body, updaterId) => {
   await getTrainingModuleById(id);
-  const { name, description, mask_weight, weapon_type_id, syllabus_id, topic_id, is_active } = body;
+  const { code, name, description, mask_weight, weapon_type_id, syllabus_id, topic_id, is_active } = body;
+  if (code !== undefined) await assertCodeAvailable(code, id);
 
   const fields = []; const params = [];
   const set = (col, val) => { if (val !== undefined) { fields.push(`${col}=?`); params.push(val); } };
-  set('name', name); set('description', description); set('mask_weight', mask_weight);
+  set('code', code); set('name', name); set('description', description); set('mask_weight', mask_weight);
   set('weapon_type_id', weapon_type_id); set('syllabus_id', syllabus_id); set('topic_id', topic_id);
   if (is_active !== undefined) { fields.push('is_active=?'); params.push(is_active ? 1 : 0); }
   fields.push('updated_by=?'); params.push(updaterId);

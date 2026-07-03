@@ -4,31 +4,42 @@ const ApiError = require('../utils/ApiError');
 const { buildPagination } = require('../utils/paginate');
 const { TRAINING_CENTER_STATUSES } = require('../config/statuses');
 
-const SELECT_COLS = `tc.*, u.full_name AS created_by_name`;
+// ── Regions (lookup, seeded with all Tanzania regions) ──────────────────────
+const getRegions = async () => query('SELECT * FROM regions ORDER BY zone, name');
+
+// ── Training centers ─────────────────────────────────────────────────────────
+const SELECT_COLS = `
+  tc.*,
+  r.name AS region_name,
+  r.zone AS region_zone,
+  u.full_name AS created_by_name`;
+
 const FROM_JOINS = `
   FROM training_centers tc
+  LEFT JOIN regions r ON r.region_id = tc.region_id
   LEFT JOIN users u ON u.user_id = tc.created_by`;
 
 const createTrainingCenter = async (body, creatorId) => {
   const {
-    name, address = null, contact_phone = null, contact_email = null,
+    name, region_id = null, address = null, contact_phone = null, contact_email = null,
     capacity = null, status = TRAINING_CENTER_STATUSES.ACTIVE,
   } = body;
   if (!name) throw new ApiError(httpStatus.BAD_REQUEST, 'name is required');
 
   const r = await query(
-    `INSERT INTO training_centers (name, address, contact_phone, contact_email, capacity, status, created_by)
-     VALUES (?,?,?,?,?,?,?)`,
-    [name, address, contact_phone, contact_email, capacity, status, creatorId]
+    `INSERT INTO training_centers (name, region_id, address, contact_phone, contact_email, capacity, status, created_by)
+     VALUES (?,?,?,?,?,?,?,?)`,
+    [name, region_id, address, contact_phone, contact_email, capacity, status, creatorId]
   );
   return getTrainingCenterById(r.insertId);
 };
 
-const getTrainingCenters = async ({ page, limit, status, search } = {}) => {
+const getTrainingCenters = async ({ page, limit, region_id, status, search } = {}) => {
   const { limit: l, offset, paginate } = buildPagination(page, limit);
   let where = '1=1'; const params = [];
-  if (status) { where += ' AND tc.status=?'; params.push(status); }
-  if (search) { where += ' AND (tc.name LIKE ? OR tc.address LIKE ?)'; params.push(`%${search}%`, `%${search}%`); }
+  if (region_id) { where += ' AND tc.region_id=?'; params.push(region_id); }
+  if (status)    { where += ' AND tc.status=?';    params.push(status); }
+  if (search)    { where += ' AND (tc.name LIKE ? OR tc.address LIKE ?)'; params.push(`%${search}%`, `%${search}%`); }
 
   const [{ total }] = await query(`SELECT COUNT(*) AS total ${FROM_JOINS} WHERE ${where}`, params);
   const rows = await query(
@@ -46,11 +57,11 @@ const getTrainingCenterById = async (id) => {
 
 const updateTrainingCenter = async (id, body, updaterId) => {
   await getTrainingCenterById(id);
-  const { name, address, contact_phone, contact_email, capacity, status } = body;
+  const { name, region_id, address, contact_phone, contact_email, capacity, status } = body;
 
   const fields = []; const params = [];
   const set = (col, val) => { if (val !== undefined) { fields.push(`${col}=?`); params.push(val); } };
-  set('name', name); set('address', address); set('contact_phone', contact_phone);
+  set('name', name); set('region_id', region_id); set('address', address); set('contact_phone', contact_phone);
   set('contact_email', contact_email); set('capacity', capacity); set('status', status);
   fields.push('updated_by=?'); params.push(updaterId);
 
@@ -67,6 +78,7 @@ const deleteTrainingCenter = async (id) => {
 };
 
 module.exports = {
+  getRegions,
   createTrainingCenter, getTrainingCenters, getTrainingCenterById,
   updateTrainingCenter, deleteTrainingCenter,
 };

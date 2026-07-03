@@ -29,7 +29,7 @@ const envVarsSchema = Joi.object()
     // BrandBox SMS
     BRANDBOX_API_KEY:     Joi.string().description('BrandBox API key'),
     BRANDBOX_API_SECRET:  Joi.string().description('BrandBox API secret'),
-    BRANDBOX_SENDER_NAME: Joi.string().default('TPFCS'),
+    BRANDBOX_SENDER_NAME: Joi.string().default('FIREARMS'),
     // OTP
     OTP_EXPIRY_MINUTES:   Joi.number().default(10),
     // File Upload

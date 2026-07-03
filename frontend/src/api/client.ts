@@ -40,7 +40,7 @@ client.interceptors.response.use(
             original.headers.Authorization = `Bearer ${token}`;
             return client(original);
           })
-          .catch(Promise.reject);
+          .catch((err) => Promise.reject(err));
       }
 
       original._retry = true;

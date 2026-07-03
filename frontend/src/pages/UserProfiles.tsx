@@ -8,7 +8,7 @@ export default function UserProfiles() {
   return (
     <>
       <PageMeta
-        title="My Profile – ICDV Management"
+        title="My Profile – Firearm Training Management System"
         description="Manage your profile and account settings"
       />
       <PageBreadcrumb pageTitle="Profile" />

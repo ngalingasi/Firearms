@@ -111,8 +111,7 @@ if (fs.existsSync(distPath)) {
   // Friendly message when dist doesn't exist yet
   app.get('/', (req, res) => {
     res.json({
-      message: 'ICDV Vehicle Import & Delivery Management System API is running.',
-      dashboard: 'Dashboard not built yet. Build it with: npm run build:dashboard',
+      message: 'Firearm Training Management System API is running.',
       api: '/api/v1',
     });
   });

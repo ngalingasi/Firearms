@@ -14,6 +14,17 @@ import ChangePassword  from "./pages/AuthPages/ChangePassword";
 //    dashboard once that reporting UI is built) ───────────────────────────────
 import Analytics        from "./pages/Dashboard/Analytics";
 
+// ── Firearms domain (Phase 2: Customers + Weapons; Phase 3: Syllabuses;
+//    Phase 4: Training Centers + Instructors; Phase 5: Training Modules;
+//    Phase 6: Training Schedules + Participants) ─────────────────────────────
+import CustomersPage        from "./pages/Customers/CustomersPage";
+import WeaponsPage          from "./pages/Weapons/WeaponsPage";
+import SyllabusesPage       from "./pages/Syllabuses/SyllabusesPage";
+import TrainingCentersPage  from "./pages/TrainingCenters/TrainingCentersPage";
+import InstructorsPage      from "./pages/Instructors/InstructorsPage";
+import TrainingModulesPage  from "./pages/TrainingModules/TrainingModulesPage";
+import TrainingSchedulesPage from "./pages/TrainingSchedules/TrainingSchedulesPage";
+
 // ── Admin / System ────────────────────────────────────────────────────────────
 import UsersPage       from "./pages/Users/UsersPage";
 import UserProfiles    from "./pages/UserProfiles";
@@ -21,10 +32,9 @@ import UserProfiles    from "./pages/UserProfiles";
 // ── Fallback ──────────────────────────────────────────────────────────────────
 import NotFound        from "./pages/OtherPage/NotFound";
 
-// NOTE: Firearms-domain pages (Customers, Syllabuses, Topics, Weapons,
-// Training Centers, Training Modules, Instructors, Training Schedules,
-// Training Results, Invoices/Billing rebuilt against customers) don't exist
-// yet — backend models/schema/routes are in place, frontend is next phase.
+// NOTE: Remaining firearms-domain pages (Training Results, Invoices/Billing
+// rebuilt against customers) are added phase-by-phase — backend
+// models/schema are already in place.
 
 export default function App() {
   return (
@@ -48,8 +58,22 @@ export default function App() {
             <Route element={<AppLayout />}>
 
               <Route index path="/" element={<Analytics />} />
-              <Route path="/profile" element={<UserProfiles />} />
+              <Route path="/customers"        element={<CustomersPage />} />
+              <Route path="/weapons"          element={<WeaponsPage />} />
+              <Route path="/syllabuses"       element={<SyllabusesPage />} />
+              <Route path="/training-centers" element={<TrainingCentersPage />} />
+              <Route path="/training-modules"  element={<TrainingModulesPage />} />
+              <Route path="/training-schedules" element={<TrainingSchedulesPage />} />
+              <Route path="/profile"          element={<UserProfiles />} />
 
+            </Route>
+          </Route>
+
+          {/* ── Admin + Management/Reporting (matches getInstructors right — see
+               backend/config/roles.js) ─────────────────────────────────────── */}
+          <Route element={<ProtectedRoute allowedRoles={["training_system_admin", "training_admin", "management_reporting"]} />}>
+            <Route element={<AppLayout />}>
+              <Route path="/instructors" element={<InstructorsPage />} />
             </Route>
           </Route>
 

@@ -7,9 +7,9 @@ const router = express.Router();
 const swaggerDefinition = {
   openapi: '3.0.0',
   info: {
-    title: 'TPFCS Project Management API',
+    title: 'Firearm Training Management System API',
     version: '1.0.0',
-    description: 'API documentation for the TPFCS Project Management System',
+    description: 'API documentation for the Firearm Training Management System',
   },
   servers: [{ url: '/v1' }],
   components: {

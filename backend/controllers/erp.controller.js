@@ -108,7 +108,7 @@ const health = catchAsync(async (req, res) => {
 
   res.status(httpStatus.OK).json({
     status:         true,
-    system:         'ICDV Management (Bandari)',
+    system:         'Firearm Training Management System',
     environment:    process.env.NODE_ENV ?? 'unknown',
     uptime_seconds: uptimeSeconds,
     uptime_human:   formatUptime(uptimeSeconds),
@@ -192,10 +192,8 @@ const getMe = catchAsync(async (req, res) => {
 
   const rows = await query(
     `SELECT u.user_id, u.full_name, u.username, u.email, u.mobile, u.gender,
-            u.avatar, u.role, u.icdv_id, u.status, u.must_change_password,
-            i.name AS icdv_name
+            u.avatar, u.role, u.status, u.must_change_password
      FROM users u
-     LEFT JOIN icdvs i ON i.icdv_id = u.icdv_id
      WHERE u.email = ? AND u.status = 'active' LIMIT 1`,
     [email]
   );
@@ -214,8 +212,8 @@ const getMe = catchAsync(async (req, res) => {
       gender:               u.gender               ?? null,
       avatar:               u.avatar               ?? null,
       role:                 u.role,
-      icdv_id:              u.icdv_id              ?? null,
-      icdv_name:            u.icdv_name            ?? null,
+      icdv_id:              null, // no multi-tenant concept in this system
+      icdv_name:            null,
       status:               'active',
       must_change_password: u.must_change_password ?? 0,
     },

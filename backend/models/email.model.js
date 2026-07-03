@@ -24,7 +24,7 @@ const sendEmail = async (to, subject, html) => {
  * Send reset password email
  */
 const sendResetPasswordEmail = async (to, token) => {
-  const subject = 'Reset your password – TPFCS Projects';
+  const subject = 'Reset your password – Firearm Training Management System';
   const resetUrl = `${process.env.APP_URL || 'http://localhost:3000'}/reset-password?token=${token}`;
   const html = `
     <p>Hi,</p>
@@ -40,7 +40,7 @@ const sendResetPasswordEmail = async (to, token) => {
  * Send email verification
  */
 const sendVerificationEmail = async (to, token) => {
-  const subject = 'Verify your email – TPFCS Projects';
+  const subject = 'Verify your email – Firearm Training Management System';
   const verifyUrl = `${process.env.APP_URL || 'http://localhost:3000'}/verify-email?token=${token}`;
   const html = `
     <p>Hi,</p>
@@ -55,14 +55,14 @@ const sendVerificationEmail = async (to, token) => {
  * Send account welcome / credentials email
  */
 const sendWelcomeEmail = async (to, fullName, username, tempPassword) => {
-  const subject = 'Welcome to TPFCS Project Management System';
+  const subject = 'Welcome to the Firearm Training Management System';
   const html = `
     <p>Dear ${fullName},</p>
-    <p>Your account has been created on the TPFCS Project Management System.</p>
+    <p>Your account has been created on the Firearm Training Management System.</p>
     <p><strong>Username:</strong> ${username}<br/>
        <strong>Temporary Password:</strong> ${tempPassword}</p>
     <p>Please log in and change your password immediately.</p>
-    <p>Regards,<br/>TPFCS System Administrator</p>
+    <p>Regards,<br/>Firearm Training Management System Administrator</p>
   `;
   await sendEmail(to, subject, html);
 };

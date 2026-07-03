@@ -107,6 +107,34 @@ CREATE TABLE IF NOT EXISTS `audit_logs` (
   INDEX `idx_audit_created` (`created_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- ── 1.6 Integration logs (ERP outbound calls + internal API traffic) ──
+-- Used by controllers/erp.controller.js (`/erp/logs`, `/erp/health` error
+-- count). `integration` column: 'erp' for ERP integration endpoint calls,
+-- 'internal_<module>' for regular system traffic tagged by route group.
+CREATE TABLE IF NOT EXISTS `integration_logs` (
+  `id`               BIGINT UNSIGNED     NOT NULL AUTO_INCREMENT,
+  `correlation_id`   VARCHAR(64)         NOT NULL,
+  `integration`      VARCHAR(64)         NOT NULL COMMENT 'erp | internal_<module>',
+  `direction`        ENUM('outbound')    NOT NULL DEFAULT 'outbound',
+  `method`           VARCHAR(10)         NOT NULL,
+  `url`              TEXT                NOT NULL,
+  `request_headers`  JSON                    NULL COMMENT 'Sensitive values masked',
+  `request_payload`  LONGTEXT                NULL,
+  `response_status`  SMALLINT UNSIGNED       NULL,
+  `response_payload` LONGTEXT                NULL,
+  `error_message`    TEXT                    NULL,
+  `duration_ms`      INT UNSIGNED            NULL,
+  `triggered_by`     INT UNSIGNED            NULL,
+  `context`          VARCHAR(255)            NULL,
+  `status`           ENUM('success','error','pending') NOT NULL DEFAULT 'pending',
+  `created_at`       DATETIME            NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  INDEX `idx_integration` (`integration`),
+  INDEX `idx_log_status`  (`status`),
+  INDEX `idx_created_at`  (`created_at`),
+  CONSTRAINT `fk_integration_log_triggered_by` FOREIGN KEY (`triggered_by`) REFERENCES `users` (`user_id`) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- ============================================================
 -- SECTION 2 — Firearm training domain
 -- ============================================================
@@ -189,7 +217,9 @@ CREATE TABLE IF NOT EXISTS `weapons` (
   `weapon_id`       INT UNSIGNED   NOT NULL AUTO_INCREMENT,
   `name`            VARCHAR(150)   NOT NULL,
   `weapon_type_id`  INT UNSIGNED       NULL,
+  `customer_id`     INT UNSIGNED       NULL COMMENT 'Owning customer, if this weapon belongs to a client rather than the training operator',
   `serial_number`   VARCHAR(100)   NOT NULL UNIQUE,
+  `cfr_car_number`  VARCHAR(100)       NULL UNIQUE COMMENT 'Certificate of Firearm Registration / Certificate of Arms Registration number',
   `manufacturer`    VARCHAR(150)       NULL,
   `status`          ENUM('available','under_maintenance','retired') NOT NULL DEFAULT 'available',
   `notes`           TEXT               NULL,
@@ -198,17 +228,30 @@ CREATE TABLE IF NOT EXISTS `weapons` (
   `created_at`      DATETIME       NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at`      DATETIME       NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`weapon_id`),
-  INDEX `idx_weapon_type`   (`weapon_type_id`),
-  INDEX `idx_weapon_status` (`status`),
+  INDEX `idx_weapon_type`     (`weapon_type_id`),
+  INDEX `idx_weapon_status`   (`status`),
+  INDEX `idx_weapon_customer` (`customer_id`),
   CONSTRAINT `fk_weapon_type` FOREIGN KEY (`weapon_type_id`)
     REFERENCES `weapon_types` (`weapon_type_id`) ON DELETE SET NULL,
+  CONSTRAINT `fk_weapon_customer` FOREIGN KEY (`customer_id`)
+    REFERENCES `customers` (`customer_id`) ON DELETE SET NULL,
   CONSTRAINT `fk_weapon_created_by` FOREIGN KEY (`created_by`) REFERENCES `users` (`user_id`) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- ── 2.6 Training centers ────────────────────────────────────
+-- ── 2.6 Regions (Tanzania — lookup, seeded below) ───────────
+CREATE TABLE IF NOT EXISTS `regions` (
+  `region_id`   INT UNSIGNED   NOT NULL AUTO_INCREMENT,
+  `name`        VARCHAR(100)   NOT NULL UNIQUE,
+  `zone`        ENUM('mainland','zanzibar') NOT NULL DEFAULT 'mainland',
+  `created_at`  DATETIME       NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`region_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ── 2.7 Training centers ────────────────────────────────────
 CREATE TABLE IF NOT EXISTS `training_centers` (
   `center_id`       INT UNSIGNED   NOT NULL AUTO_INCREMENT,
   `name`            VARCHAR(200)   NOT NULL,
+  `region_id`       INT UNSIGNED       NULL,
   `address`         TEXT               NULL,
   `contact_phone`   VARCHAR(30)        NULL,
   `contact_email`   VARCHAR(150)       NULL,
@@ -220,12 +263,16 @@ CREATE TABLE IF NOT EXISTS `training_centers` (
   `updated_at`      DATETIME       NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`center_id`),
   INDEX `idx_center_status` (`status`),
+  INDEX `idx_center_region` (`region_id`),
+  CONSTRAINT `fk_center_region` FOREIGN KEY (`region_id`)
+    REFERENCES `regions` (`region_id`) ON DELETE SET NULL,
   CONSTRAINT `fk_center_created_by` FOREIGN KEY (`created_by`) REFERENCES `users` (`user_id`) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- ── 2.7 Training modules ────────────────────────────────────
+-- ── 2.8 Training modules ────────────────────────────────────
 CREATE TABLE IF NOT EXISTS `training_modules` (
   `module_id`       INT UNSIGNED   NOT NULL AUTO_INCREMENT,
+  `code`            VARCHAR(50)        NULL UNIQUE COMMENT 'Short reference code, e.g. HG-101',
   `name`            VARCHAR(200)   NOT NULL,
   `description`     TEXT               NULL,
   `mask_weight`     DECIMAL(6,2)       NULL COMMENT 'Scoring weight/mask configuration for this module',
@@ -251,10 +298,11 @@ CREATE TABLE IF NOT EXISTS `training_modules` (
   CONSTRAINT `fk_module_created_by` FOREIGN KEY (`created_by`) REFERENCES `users` (`user_id`) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- ── 2.8 Instructors ──────────────────────────────────────────
+-- ── 2.9 Instructors ──────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS `instructors` (
   `instructor_id`   INT UNSIGNED   NOT NULL AUTO_INCREMENT,
   `user_id`         INT UNSIGNED       NULL COMMENT 'Optional link to users table if instructor has a login',
+  `center_id`       INT UNSIGNED       NULL COMMENT 'Home training center this instructor is attached to',
   `full_name`       VARCHAR(200)   NOT NULL,
   `contact_phone`   VARCHAR(30)        NULL,
   `contact_email`   VARCHAR(150)       NULL,
@@ -266,11 +314,13 @@ CREATE TABLE IF NOT EXISTS `instructors` (
   `updated_at`      DATETIME       NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`instructor_id`),
   INDEX `idx_instructor_status` (`status`),
+  INDEX `idx_instructor_center` (`center_id`),
   CONSTRAINT `fk_instructor_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`user_id`) ON DELETE SET NULL,
+  CONSTRAINT `fk_instructor_center` FOREIGN KEY (`center_id`) REFERENCES `training_centers` (`center_id`) ON DELETE SET NULL,
   CONSTRAINT `fk_instructor_created_by` FOREIGN KEY (`created_by`) REFERENCES `users` (`user_id`) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- ── 2.9 Training schedules ──────────────────────────────────
+-- ── 2.10 Training schedules ──────────────────────────────────
 CREATE TABLE IF NOT EXISTS `training_schedules` (
   `schedule_id`     INT UNSIGNED   NOT NULL AUTO_INCREMENT,
   `module_id`       INT UNSIGNED   NOT NULL,
@@ -300,7 +350,7 @@ CREATE TABLE IF NOT EXISTS `training_schedules` (
   CONSTRAINT `fk_schedule_created_by` FOREIGN KEY (`created_by`) REFERENCES `users` (`user_id`) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- ── 2.10 Training participants (enrollment link table) ─────
+-- ── 2.11 Training participants (enrollment link table) ─────
 CREATE TABLE IF NOT EXISTS `training_participants` (
   `participant_id`      INT UNSIGNED   NOT NULL AUTO_INCREMENT,
   `schedule_id`          INT UNSIGNED   NOT NULL,
@@ -319,7 +369,7 @@ CREATE TABLE IF NOT EXISTS `training_participants` (
   CONSTRAINT `fk_participant_created_by` FOREIGN KEY (`created_by`) REFERENCES `users` (`user_id`) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- ── 2.11 Training results ───────────────────────────────────
+-- ── 2.12 Training results ───────────────────────────────────
 CREATE TABLE IF NOT EXISTS `training_results` (
   `result_id`            INT UNSIGNED   NOT NULL AUTO_INCREMENT,
   `participant_id`       INT UNSIGNED   NOT NULL,
@@ -469,6 +519,41 @@ INSERT IGNORE INTO `weapon_types` (`name`, `description`) VALUES
   ('Rifle',           'Long guns, including semi-automatic and bolt-action'),
   ('Shotgun',         'Shotguns for tactical and marksmanship training'),
   ('Submachine Gun',  'Compact automatic/semi-automatic firearms');
+
+-- Tanzania regions — 26 mainland + 5 Zanzibar = 31 total (current as of the
+-- 2016 creation of Songwe region, the most recent regional split)
+INSERT IGNORE INTO `regions` (`name`, `zone`) VALUES
+  ('Arusha',             'mainland'),
+  ('Dar es Salaam',      'mainland'),
+  ('Dodoma',             'mainland'),
+  ('Geita',              'mainland'),
+  ('Iringa',             'mainland'),
+  ('Kagera',             'mainland'),
+  ('Katavi',             'mainland'),
+  ('Kigoma',             'mainland'),
+  ('Kilimanjaro',        'mainland'),
+  ('Lindi',              'mainland'),
+  ('Manyara',            'mainland'),
+  ('Mara',               'mainland'),
+  ('Mbeya',              'mainland'),
+  ('Morogoro',           'mainland'),
+  ('Mtwara',             'mainland'),
+  ('Mwanza',             'mainland'),
+  ('Njombe',             'mainland'),
+  ('Pwani',              'mainland'),
+  ('Rukwa',              'mainland'),
+  ('Ruvuma',             'mainland'),
+  ('Shinyanga',          'mainland'),
+  ('Simiyu',             'mainland'),
+  ('Singida',            'mainland'),
+  ('Songwe',             'mainland'),
+  ('Tabora',             'mainland'),
+  ('Tanga',              'mainland'),
+  ('Kaskazini Unguja',   'zanzibar'),
+  ('Kusini Unguja',      'zanzibar'),
+  ('Mjini Magharibi',    'zanzibar'),
+  ('Kaskazini Pemba',    'zanzibar'),
+  ('Kusini Pemba',       'zanzibar');
 
 INSERT IGNORE INTO `system_settings` (`setting_key`, `setting_value`, `label`) VALUES
   ('operator_name',         '',  'Training operator / company name'),

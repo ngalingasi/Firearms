@@ -173,6 +173,8 @@ export default function UsersPage() {
     try {
       const res = await usersApi.list({ page, limit: 12, search: search || undefined, role: roleFilter || undefined });
       setData(res.data as any);
+    } catch (err: any) {
+      toast.error('Failed to load users', err?.response?.data?.message ?? 'Please try again');
     } finally { setLoading(false); }
   }, [page, search, roleFilter]);
 

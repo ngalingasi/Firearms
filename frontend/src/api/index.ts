@@ -2,6 +2,13 @@ import client from './client';
 import type { PaginatedResponse, UserRecord } from '../types';
 
 export { authApi } from './auth';
+export { customersApi } from './customers';
+export { weaponsApi }   from './weapons';
+export { syllabusesApi } from './syllabuses';
+export { trainingCentersApi } from './trainingCenters';
+export { instructorsApi } from './instructors';
+export { trainingModulesApi } from './trainingModules';
+export { trainingSchedulesApi } from './trainingSchedules';
 
 // ── Users ─────────────────────────────────────────────────────────────────────
 export const usersApi = {

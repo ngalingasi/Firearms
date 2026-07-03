@@ -12,6 +12,7 @@
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "db:init": "mysql -u $DB_USER -p$DB_PASSWORD -h $DB_HOST $DB_NAME < database/schema.sql",
+    "db:migrate": "f() { mysql -u $DB_USER -p$DB_PASSWORD -h $DB_HOST $DB_NAME < database/migrations/$1; }; f",
     "start:prod": "NODE_ENV=production node index.js"
   },
   "dependencies": {

@@ -46,8 +46,24 @@ const removeParticipant = catchAsync(async (req, res) => {
   res.status(httpStatus.NO_CONTENT).send();
 });
 
+// ── Attendees (company enrollments) ─────────────────────────────────────────
+const addAttendee = catchAsync(async (req, res) => {
+  const attendee = await scheduleModel.addAttendee(req.params.participantId, req.body);
+  res.status(httpStatus.CREATED).json(attendee);
+});
+
+const getAttendees = catchAsync(async (req, res) => {
+  res.json(await scheduleModel.getAttendees(req.params.participantId));
+});
+
+const removeAttendee = catchAsync(async (req, res) => {
+  await scheduleModel.removeAttendee(req.params.attendeeId);
+  res.status(httpStatus.NO_CONTENT).send();
+});
+
 module.exports = {
   createTrainingSchedule, getTrainingSchedules, getTrainingSchedule,
   updateTrainingSchedule, deleteTrainingSchedule,
   enrollParticipant, getParticipants, updateParticipantStatus, removeParticipant,
+  addAttendee, getAttendees, removeAttendee,
 };

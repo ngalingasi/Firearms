@@ -101,6 +101,7 @@ const deleteTrainingSchedule = async (id) => {
 
 const PARTICIPANT_SELECT = `
   p.*,
+  c.customer_type AS customer_type,
   c.full_name AS customer_full_name,
   c.company_name AS customer_company_name`;
 
@@ -164,9 +165,36 @@ const removeParticipant = async (participantId) => {
   await query('DELETE FROM training_participants WHERE participant_id=?', [participantId]);
 };
 
+// ─────────────────────────── Attendees (company enrollments) ───────────────────────────
+// When a company customer enrolls, these are the actual named individuals
+// attending on the company's behalf. Not used for individual enrollments,
+// though nothing at the DB level prevents it.
+
+const addAttendee = async (participantId, { full_name, mobile = null }) => {
+  await getParticipantById(participantId); // validates existence
+  if (!full_name) throw new ApiError(httpStatus.BAD_REQUEST, 'full_name is required');
+
+  const r = await query(
+    'INSERT INTO training_participant_attendees (participant_id, full_name, mobile) VALUES (?,?,?)',
+    [participantId, full_name, mobile]
+  );
+  const [row] = await query('SELECT * FROM training_participant_attendees WHERE attendee_id=?', [r.insertId]);
+  return row;
+};
+
+const getAttendees = async (participantId) =>
+  query('SELECT * FROM training_participant_attendees WHERE participant_id=? ORDER BY attendee_id', [participantId]);
+
+const removeAttendee = async (attendeeId) => {
+  const [row] = await query('SELECT * FROM training_participant_attendees WHERE attendee_id=?', [attendeeId]);
+  if (!row) throw new ApiError(httpStatus.NOT_FOUND, 'Attendee not found');
+  await query('DELETE FROM training_participant_attendees WHERE attendee_id=?', [attendeeId]);
+};
+
 module.exports = {
   createTrainingSchedule, getTrainingSchedules, getTrainingScheduleById,
   updateTrainingSchedule, deleteTrainingSchedule,
   enrollParticipant, getParticipants, getParticipantById,
   updateParticipantStatus, removeParticipant,
+  addAttendee, getAttendees, removeAttendee,
 };

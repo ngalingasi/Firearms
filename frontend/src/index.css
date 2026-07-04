@@ -887,3 +887,13 @@ html[data-fs="1"] .lg\:ml-\[260px\],
 html[data-fs="1"] .lg\:ml-\[72px\] {
   margin-left: 0 !important;
 }
+
+/* ── Flatpickr calendar — always above modals ───────────────────────────────
+   date-picker.tsx appends the calendar to document.body (not static/inline)
+   so it isn't clipped by a modal's overflow-y-auto body. Our Modal component
+   uses z-[99999]; flatpickr's own default is also 99999, which is a tie that
+   depends on DOM paint order. Force it higher so it's never ambiguous.
+──────────────────────────────────────────────────────────────────────────── */
+.flatpickr-calendar {
+  z-index: 999999 !important;
+}

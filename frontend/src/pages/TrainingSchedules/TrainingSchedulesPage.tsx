@@ -1,8 +1,8 @@
 import { useEffect, useState, useCallback } from 'react';
 import { trainingSchedulesApi, trainingModulesApi, trainingCentersApi, instructorsApi, customersApi } from '../../api';
-import type { TrainingSchedule, TrainingParticipant, TrainingModule, TrainingCenter, Instructor, PaginatedResponse } from '../../types';
+import type { TrainingSchedule, TrainingParticipant, ParticipantAttendee, TrainingModule, TrainingCenter, Instructor, PaginatedResponse } from '../../types';
 import Modal from '../../components/tpfcs/Modal';
-import { FormInput, FormSelect, FormTextArea } from '../../components/tpfcs/FormField';
+import { FormInput, FormSelect, FormTextArea, FormDateInput } from '../../components/tpfcs/FormField';
 import SearchableSelect from '../../components/tpfcs/SearchableSelect';
 import { toast } from '../../components/tpfcs/Toast';
 
@@ -92,8 +92,8 @@ function ScheduleForm({ schedule, modules, centers, instructors, onSaved, onClos
         </FormSelect>
       </div>
       <div className="grid grid-cols-3 gap-3">
-        <FormInput label="Start Date" type="date" required value={form.start_date} onChange={e => set('start_date', e.target.value)} />
-        <FormInput label="End Date" type="date" value={form.end_date} onChange={e => set('end_date', e.target.value)} />
+        <FormDateInput id="schedule-start-date" label="Start Date" required value={form.start_date} onChange={v => set('start_date', v)} />
+        <FormDateInput id="schedule-end-date" label="End Date" value={form.end_date} onChange={v => set('end_date', v)} />
         <FormInput label="Capacity" type="number" value={form.capacity} onChange={e => set('capacity', e.target.value)} placeholder="e.g. 20" />
       </div>
       <FormTextArea label="Notes" value={form.notes} onChange={e => set('notes', e.target.value)} placeholder="Optional" />
@@ -104,6 +104,86 @@ function ScheduleForm({ schedule, modules, centers, instructors, onSaved, onClos
         </button>
       </div>
     </form>
+  );
+}
+
+// ── Attendees manager (shown inline for company enrollments) ───────────────
+function AttendeesManager({ participant }: { participant: TrainingParticipant }) {
+  const [attendees, setAttendees] = useState<ParticipantAttendee[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [name, setName] = useState('');
+  const [mobile, setMobile] = useState('');
+  const [adding, setAdding] = useState(false);
+  const [removingId, setRemovingId] = useState<number | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await trainingSchedulesApi.listAttendees(participant.participant_id);
+      setAttendees(res.data);
+    } catch (err: any) {
+      toast.error('Failed to load attendees', err?.response?.data?.message ?? 'Please try again');
+    } finally { setLoading(false); }
+  }, [participant.participant_id]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const add = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!name.trim()) return;
+    setAdding(true);
+    try {
+      await trainingSchedulesApi.addAttendee(participant.participant_id, name, mobile || undefined);
+      setName(''); setMobile('');
+      await load();
+    } catch (err: any) {
+      toast.error('Failed to add attendee', err?.response?.data?.message ?? 'Please try again');
+    } finally { setAdding(false); }
+  };
+
+  const remove = async (attendeeId: number) => {
+    setRemovingId(attendeeId);
+    try {
+      await trainingSchedulesApi.removeAttendee(attendeeId);
+      await load();
+    } catch (err: any) {
+      toast.error('Failed to remove attendee', err?.response?.data?.message ?? 'Please try again');
+    } finally { setRemovingId(null); }
+  };
+
+  return (
+    <div className="mt-2 pl-3 border-l-2 border-gray-200 dark:border-gray-700 space-y-2">
+      <p className="text-xs font-medium text-gray-500 dark:text-gray-400">Attendees from this company</p>
+      {loading ? (
+        <div className="h-6 bg-gray-100 dark:bg-gray-800 rounded animate-pulse w-40" />
+      ) : attendees.length === 0 ? (
+        <p className="text-xs text-gray-400">No attendees listed yet</p>
+      ) : (
+        <ul className="space-y-1">
+          {attendees.map(a => (
+            <li key={a.attendee_id} className="flex items-center justify-between text-xs">
+              <span className="text-gray-700 dark:text-gray-300">
+                {a.full_name}{a.mobile && <span className="text-gray-400"> — {a.mobile}</span>}
+              </span>
+              <button onClick={() => remove(a.attendee_id)} disabled={removingId === a.attendee_id}
+                className="text-red-500 hover:text-red-600 disabled:opacity-50 ml-2">
+                {removingId === a.attendee_id ? '...' : 'Remove'}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <form onSubmit={add} className="flex items-center gap-1.5">
+        <input value={name} onChange={e => setName(e.target.value)} placeholder="Attendee name"
+          className="flex-1 min-w-0 rounded-md border border-gray-300 dark:border-gray-700 px-2 py-1 text-xs dark:bg-gray-900 dark:text-white focus:outline-none focus:border-brand-400" />
+        <input value={mobile} onChange={e => setMobile(e.target.value)} placeholder="Mobile"
+          className="w-28 flex-shrink-0 rounded-md border border-gray-300 dark:border-gray-700 px-2 py-1 text-xs dark:bg-gray-900 dark:text-white focus:outline-none focus:border-brand-400" />
+        <button type="submit" disabled={!name.trim() || adding}
+          className="px-2 py-1 text-xs font-medium bg-brand-500 text-white rounded-md hover:bg-brand-600 disabled:opacity-50 flex-shrink-0">
+          {adding ? '...' : 'Add'}
+        </button>
+      </form>
+    </div>
   );
 }
 
@@ -210,29 +290,35 @@ function ParticipantsManager({ schedule, onClose, onChanged }: {
       ) : (
         <div className="space-y-2 max-h-80 overflow-y-auto">
           {participants.map(p => (
-            <div key={p.participant_id} className="flex items-center justify-between p-3 rounded-lg border border-gray-200 dark:border-gray-700">
-              <div className="min-w-0">
-                <p className="text-sm font-medium text-gray-800 dark:text-white truncate">
-                  {p.customer_company_name || p.customer_full_name || `Customer #${p.customer_id}`}
-                </p>
+            <div key={p.participant_id} className="p-3 rounded-lg border border-gray-200 dark:border-gray-700">
+              <div className="flex items-center justify-between">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-gray-800 dark:text-white truncate">
+                    {p.customer_company_name || p.customer_full_name || `Customer #${p.customer_id}`}
+                    {p.customer_type === 'company' && (
+                      <span className="ml-2 px-1.5 py-0.5 text-[10px] font-medium rounded-full bg-indigo-100 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-400 align-middle">Company</span>
+                    )}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 flex-shrink-0">
+                  <select
+                    value={p.enrollment_status}
+                    disabled={busyId === p.participant_id}
+                    onChange={e => changeStatus(p, e.target.value as TrainingParticipant['enrollment_status'])}
+                    className={`text-xs font-medium rounded-full px-2 py-1 border-0 disabled:opacity-50 ${ENROLLMENT_STYLES[p.enrollment_status]}`}
+                  >
+                    <option value="enrolled">Enrolled</option>
+                    <option value="attended">Attended</option>
+                    <option value="no_show">No Show</option>
+                    <option value="withdrawn">Withdrawn</option>
+                  </select>
+                  <button onClick={() => remove(p)} disabled={busyId === p.participant_id}
+                    className="px-2 py-1 text-xs text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 rounded-md disabled:opacity-50">
+                    Remove
+                  </button>
+                </div>
               </div>
-              <div className="flex items-center gap-2 flex-shrink-0">
-                <select
-                  value={p.enrollment_status}
-                  disabled={busyId === p.participant_id}
-                  onChange={e => changeStatus(p, e.target.value as TrainingParticipant['enrollment_status'])}
-                  className={`text-xs font-medium rounded-full px-2 py-1 border-0 disabled:opacity-50 ${ENROLLMENT_STYLES[p.enrollment_status]}`}
-                >
-                  <option value="enrolled">Enrolled</option>
-                  <option value="attended">Attended</option>
-                  <option value="no_show">No Show</option>
-                  <option value="withdrawn">Withdrawn</option>
-                </select>
-                <button onClick={() => remove(p)} disabled={busyId === p.participant_id}
-                  className="px-2 py-1 text-xs text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 rounded-md disabled:opacity-50">
-                  Remove
-                </button>
-              </div>
+              {p.customer_type === 'company' && <AttendeesManager participant={p} />}
             </div>
           ))}
         </div>

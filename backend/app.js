@@ -82,7 +82,7 @@ if (config.env === 'production') {
   app.use('/api/auth', authLimiter);
 }
 
-// ── API routes at /api/v1 ─────────────────────────────────────────────────────
+// ── API routes at /api ────────────────────────────────────────────────────────
 app.use('/api', routes);
 
 // ── Health check ──────────────────────────────────────────────────────────────
@@ -112,7 +112,7 @@ if (fs.existsSync(distPath)) {
   app.get('/', (req, res) => {
     res.json({
       message: 'Firearm Training Management System API is running.',
-      api: '/api/v1',
+      api: '/api',
     });
   });
 }

@@ -206,11 +206,129 @@ export interface TrainingParticipant {
   participant_id:            number;
   schedule_id:                 number;
   customer_id:                  number;
+  customer_type?:                'individual' | 'company' | null;
   customer_full_name?:          string | null;
   customer_company_name?:       string | null;
   enrollment_status:            'enrolled' | 'attended' | 'no_show' | 'withdrawn';
   created_at?:                  string;
 }
 
-// NOTE: remaining firearms-domain types (TrainingResult, Invoice) are added
-// phase-by-phase alongside their pages.
+export interface ParticipantAttendee {
+  attendee_id:      number;
+  participant_id:     number;
+  full_name:           string;
+  mobile?:             string | null;
+  created_at?:         string;
+}
+
+// ── Training Results & Certificates ─────────────────────────────────────────
+export interface TrainingResult {
+  result_id:              number;
+  participant_id:           number;
+  attendee_id?:              number | null;
+  attendee_full_name?:       string | null;
+  attendee_mobile?:          string | null;
+  schedule_id:              number;
+  schedule_start_date?:     string | null;
+  schedule_end_date?:       string | null;
+  module_id:                number;
+  module_name?:             string | null;
+  customer_full_name?:      string | null;
+  customer_company_name?:   string | null;
+  score?:                   number | null;
+  grade?:                   string | null;
+  pass_status?:             'pass' | 'fail' | null;
+  instructor_remarks?:      string | null;
+  certificate_status:       'not_issued' | 'issued' | 'revoked';
+  certificate_number?:      string | null;
+  issued_at?:               string | null;
+  created_at?:              string;
+  updated_at?:              string;
+}
+
+// ── Invoices ─────────────────────────────────────────────────────────────────
+export interface InvoiceItem {
+  item_id:       number;
+  name:           string;
+  description?:   string | null;
+  default_rate:   number;
+  unit:           string;
+  status:         'active' | 'inactive';
+}
+
+export interface InvoiceLineItem {
+  line_id:               number;
+  invoice_id:              number;
+  item_id?:                 number | null;
+  catalog_item_name?:       string | null;
+  schedule_id?:             number | null;
+  schedule_start_date?:     string | null;
+  schedule_end_date?:       string | null;
+  description:              string;
+  unit:                     string;
+  quantity:                 number;
+  unit_price:               number;
+  line_total:               number;
+  sort_order:               number;
+}
+
+export interface InvoicePayment {
+  payment_id:         number;
+  invoice_id:           number;
+  document_type:        'evidence' | 'receipt';
+  amount_paid:          number;
+  payment_method?:      string | null;
+  payment_reference?:   string | null;
+  paid_at:              string;
+  paid_by?:             number | null;
+  paid_by_name?:        string | null;
+  evidence_path?:       string | null;
+  evidence_name?:       string | null;
+  notes?:               string | null;
+}
+
+export interface Invoice {
+  invoice_id:               number;
+  invoice_number:            string;
+  customer_id:               number;
+  customer_full_name?:       string | null;
+  customer_company_name?:    string | null;
+  customer_address?:         string | null;
+  customer_phone?:           string | null;
+  customer_email?:           string | null;
+  customer_id_type?:         string | null;
+  customer_id_number?:       string | null;
+  schedule_id?:              number | null;
+  issued_date:               string;
+  due_date?:                 string | null;
+  status:                    'invoiced' | 'approved' | 'paid' | 'cancelled';
+  notes?:                    string | null;
+  withholding_tax_rate:      number;
+  subtotal:                  number;
+  withholding_tax_amount:    number;
+  total_amount:              number;
+  approved_by_name?:         string | null;
+  approved_at?:              string | null;
+  paid_at?:                  string | null;
+  paid_by_name?:             string | null;
+  cancelled_at?:             string | null;
+  cancellation_reason?:      string | null;
+  created_by_name?:          string | null;
+  line_count?:               number;
+  line_items?:               InvoiceLineItem[];
+  payments?:                 InvoicePayment[];
+}
+
+export interface OperatorConfig {
+  name:          string;
+  address:       string;
+  phone:         string;
+  email:         string;
+  tin:           string;
+  vrn:           string;
+  bank_name:     string;
+  bank_account:  string;
+  bank_branch:   string;
+}
+
+// NOTE: this is the final firearms-domain type — all phases are now complete.

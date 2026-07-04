@@ -1,5 +1,5 @@
 import client from './client';
-import type { TrainingSchedule, TrainingParticipant, PaginatedResponse } from '../types';
+import type { TrainingSchedule, TrainingParticipant, ParticipantAttendee, PaginatedResponse } from '../types';
 
 export interface TrainingScheduleFilters {
   page?: number;
@@ -24,4 +24,10 @@ export const trainingSchedulesApi = {
   updateParticipantStatus: (participantId: number, enrollment_status: TrainingParticipant['enrollment_status']) =>
     client.patch<TrainingParticipant>(`/training-schedules/participants/${participantId}`, { enrollment_status }),
   removeParticipant: (participantId: number)              => client.delete(`/training-schedules/participants/${participantId}`),
+
+  // Attendees — named individuals attending on behalf of a company enrollment
+  listAttendees: (participantId: number)                          => client.get<ParticipantAttendee[]>(`/training-schedules/participants/${participantId}/attendees`),
+  addAttendee:   (participantId: number, full_name: string, mobile?: string) =>
+    client.post<ParticipantAttendee>(`/training-schedules/participants/${participantId}/attendees`, { full_name, mobile }),
+  removeAttendee: (attendeeId: number)                            => client.delete(`/training-schedules/attendees/${attendeeId}`),
 };

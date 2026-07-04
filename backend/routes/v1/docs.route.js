@@ -11,7 +11,7 @@ const swaggerDefinition = {
     version: '1.0.0',
     description: 'API documentation for the Firearm Training Management System',
   },
-  servers: [{ url: '/v1' }],
+  servers: [{ url: '/api' }],
   components: {
     securitySchemes: {
       bearerAuth: {

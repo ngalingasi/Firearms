@@ -1,33 +1,33 @@
 const express = require('express');
-const authRoute            = require('./auth.route');
-const userRoute             = require('./user.route');
-const invoiceRoute          = require('./invoice.route');
-const erpRoute               = require('./erp.route');
-const customerRoute          = require('./customer.route');
-const weaponRoute            = require('./weapon.route');
-const syllabusRoute          = require('./syllabus.route');
-const trainingCenterRoute    = require('./trainingCenter.route');
-const instructorRoute        = require('./instructor.route');
-const trainingModuleRoute    = require('./trainingModule.route');
-const trainingScheduleRoute  = require('./trainingSchedule.route');
+const authRoute             = require('./auth.route');
+const userRoute              = require('./user.route');
+const invoiceRoute           = require('./invoice.route');
+const erpRoute                = require('./erp.route');
+const customerRoute           = require('./customer.route');
+const weaponRoute             = require('./weapon.route');
+const syllabusRoute           = require('./syllabus.route');
+const trainingCenterRoute     = require('./trainingCenter.route');
+const instructorRoute         = require('./instructor.route');
+const trainingModuleRoute     = require('./trainingModule.route');
+const trainingScheduleRoute   = require('./trainingSchedule.route');
+const trainingResultRoute     = require('./trainingResult.route');
 const config = require('../../config/config');
 
 const router = express.Router();
 
-// NOTE: remaining firearms-domain routes (training results) are added
-// phase-by-phase — models already exist in ../../models.
 const defaultRoutes = [
-  { path: '/auth',              route: authRoute },
-  { path: '/users',             route: userRoute },
-  { path: '/invoices',          route: invoiceRoute },
-  { path: '/erp',               route: erpRoute },
-  { path: '/customers',         route: customerRoute },
-  { path: '/weapons',           route: weaponRoute },
-  { path: '/syllabuses',        route: syllabusRoute },
-  { path: '/training-centers',  route: trainingCenterRoute },
-  { path: '/instructors',       route: instructorRoute },
-  { path: '/training-modules',  route: trainingModuleRoute },
-  { path: '/training-schedules',route: trainingScheduleRoute },
+  { path: '/auth',               route: authRoute },
+  { path: '/users',              route: userRoute },
+  { path: '/invoices',           route: invoiceRoute },
+  { path: '/erp',                route: erpRoute },
+  { path: '/customers',          route: customerRoute },
+  { path: '/weapons',            route: weaponRoute },
+  { path: '/syllabuses',         route: syllabusRoute },
+  { path: '/training-centers',   route: trainingCenterRoute },
+  { path: '/instructors',        route: instructorRoute },
+  { path: '/training-modules',   route: trainingModuleRoute },
+  { path: '/training-schedules', route: trainingScheduleRoute },
+  { path: '/training-results',   route: trainingResultRoute },
 ];
 
 defaultRoutes.forEach(({ path, route }) => router.use(path, route));

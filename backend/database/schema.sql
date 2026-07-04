@@ -369,10 +369,27 @@ CREATE TABLE IF NOT EXISTS `training_participants` (
   CONSTRAINT `fk_participant_created_by` FOREIGN KEY (`created_by`) REFERENCES `users` (`user_id`) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- ── 2.10a Training participant attendees ────────────────────
+-- When a company customer enrolls, this lists the actual named individuals
+-- who will attend on the company's behalf (name + mobile). Not used for
+-- individual-customer enrollments.
+CREATE TABLE IF NOT EXISTS `training_participant_attendees` (
+  `attendee_id`     INT UNSIGNED   NOT NULL AUTO_INCREMENT,
+  `participant_id`  INT UNSIGNED   NOT NULL,
+  `full_name`       VARCHAR(200)   NOT NULL,
+  `mobile`          VARCHAR(30)        NULL,
+  `created_at`      DATETIME       NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`attendee_id`),
+  INDEX `idx_attendee_participant` (`participant_id`),
+  CONSTRAINT `fk_attendee_participant` FOREIGN KEY (`participant_id`)
+    REFERENCES `training_participants` (`participant_id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- ── 2.12 Training results ───────────────────────────────────
 CREATE TABLE IF NOT EXISTS `training_results` (
   `result_id`            INT UNSIGNED   NOT NULL AUTO_INCREMENT,
   `participant_id`       INT UNSIGNED   NOT NULL,
+  `attendee_id`          INT UNSIGNED       NULL COMMENT 'Set for company enrollments — the specific named attendee this result belongs to. NULL for individual-customer enrollments, where the result belongs to the participant directly.',
   `schedule_id`          INT UNSIGNED   NOT NULL,
   `module_id`            INT UNSIGNED   NOT NULL,
   `score`                DECIMAL(6,2)       NULL,
@@ -388,13 +405,22 @@ CREATE TABLE IF NOT EXISTS `training_results` (
   `created_at`           DATETIME       NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at`           DATETIME       NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`result_id`),
-  UNIQUE KEY `uq_participant_module` (`participant_id`, `module_id`),
+  -- Not UNIQUE: for company enrollments, several attendees share the same
+  -- participant_id, so (participant_id, module_id) alone can legitimately
+  -- repeat. True duplicate-prevention (per participant when attendee_id is
+  -- NULL, per attendee when it's set) is enforced in trainingResult.model.js
+  -- via a NULL-safe (<=>) check, since MySQL/MariaDB unique indexes treat
+  -- NULL as distinct from itself and can't express this directly.
+  INDEX `idx_result_participant_module` (`participant_id`, `module_id`),
+  INDEX `idx_result_attendee`  (`attendee_id`),
   INDEX `idx_result_schedule` (`schedule_id`),
   INDEX `idx_result_module`   (`module_id`),
   INDEX `idx_result_pass`     (`pass_status`),
   INDEX `idx_result_cert`     (`certificate_status`),
   CONSTRAINT `fk_result_participant` FOREIGN KEY (`participant_id`)
     REFERENCES `training_participants` (`participant_id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_result_attendee` FOREIGN KEY (`attendee_id`)
+    REFERENCES `training_participant_attendees` (`attendee_id`) ON DELETE CASCADE,
   CONSTRAINT `fk_result_schedule` FOREIGN KEY (`schedule_id`)
     REFERENCES `training_schedules` (`schedule_id`) ON DELETE CASCADE,
   CONSTRAINT `fk_result_module` FOREIGN KEY (`module_id`)

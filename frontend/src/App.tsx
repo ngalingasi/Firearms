@@ -16,7 +16,8 @@ import Analytics        from "./pages/Dashboard/Analytics";
 
 // ── Firearms domain (Phase 2: Customers + Weapons; Phase 3: Syllabuses;
 //    Phase 4: Training Centers + Instructors; Phase 5: Training Modules;
-//    Phase 6: Training Schedules + Participants) ─────────────────────────────
+//    Phase 6: Training Schedules + Participants; Phase 7: Training Results;
+//    Phase 8: Invoices) — all phases complete ────────────────────────────────
 import CustomersPage        from "./pages/Customers/CustomersPage";
 import WeaponsPage          from "./pages/Weapons/WeaponsPage";
 import SyllabusesPage       from "./pages/Syllabuses/SyllabusesPage";
@@ -24,6 +25,8 @@ import TrainingCentersPage  from "./pages/TrainingCenters/TrainingCentersPage";
 import InstructorsPage      from "./pages/Instructors/InstructorsPage";
 import TrainingModulesPage  from "./pages/TrainingModules/TrainingModulesPage";
 import TrainingSchedulesPage from "./pages/TrainingSchedules/TrainingSchedulesPage";
+import TrainingResultsPage  from "./pages/TrainingResults/TrainingResultsPage";
+import InvoicesPage         from "./pages/Invoices/InvoicesPage";
 
 // ── Admin / System ────────────────────────────────────────────────────────────
 import UsersPage       from "./pages/Users/UsersPage";
@@ -32,9 +35,9 @@ import UserProfiles    from "./pages/UserProfiles";
 // ── Fallback ──────────────────────────────────────────────────────────────────
 import NotFound        from "./pages/OtherPage/NotFound";
 
-// NOTE: Remaining firearms-domain pages (Training Results, Invoices/Billing
-// rebuilt against customers) are added phase-by-phase — backend
-// models/schema are already in place.
+// All firearms-domain phases are complete — Customers, Weapons, Syllabuses,
+// Training Centers, Instructors, Training Modules, Training Schedules,
+// Training Results, and Invoices.
 
 export default function App() {
   return (
@@ -64,6 +67,7 @@ export default function App() {
               <Route path="/training-centers" element={<TrainingCentersPage />} />
               <Route path="/training-modules"  element={<TrainingModulesPage />} />
               <Route path="/training-schedules" element={<TrainingSchedulesPage />} />
+              <Route path="/training-results"   element={<TrainingResultsPage />} />
               <Route path="/profile"          element={<UserProfiles />} />
 
             </Route>
@@ -74,6 +78,14 @@ export default function App() {
           <Route element={<ProtectedRoute allowedRoles={["training_system_admin", "training_admin", "management_reporting"]} />}>
             <Route element={<AppLayout />}>
               <Route path="/instructors" element={<InstructorsPage />} />
+            </Route>
+          </Route>
+
+          {/* ── Admin + Finance + Management/Reporting (matches viewInvoices
+               right — see backend/config/roles.js) ─────────────────────────── */}
+          <Route element={<ProtectedRoute allowedRoles={["training_system_admin", "finance_officer", "management_reporting"]} />}>
+            <Route element={<AppLayout />}>
+              <Route path="/invoices" element={<InvoicesPage />} />
             </Route>
           </Route>
 

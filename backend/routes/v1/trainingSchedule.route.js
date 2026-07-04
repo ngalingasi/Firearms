@@ -36,6 +36,14 @@ const participantStatusSchema = {
   }),
 };
 
+const addAttendeeSchema = {
+  params: Joi.object().keys({ participantId: Joi.number().integer().required() }),
+  body: Joi.object().keys({
+    full_name: Joi.string().required(),
+    mobile:    Joi.string().optional().allow('', null),
+  }),
+};
+
 // IMPORTANT: nested/specific routes registered before the generic
 // /:scheduleId routes below — same ordering rule as syllabus.route.js's
 // /topics and trainingCenter.route.js's /regions. Not strictly required
@@ -48,6 +56,14 @@ router.route('/:scheduleId/participants')
 router.route('/participants/:participantId')
   .patch(auth('manageTrainingSchedules'), validate(participantStatusSchema), ctrl.updateParticipantStatus)
   .delete(auth('manageTrainingSchedules'), ctrl.removeParticipant);
+
+// Attendees — the named individuals attending on behalf of a company
+// enrollment (see training_participant_attendees).
+router.route('/participants/:participantId/attendees')
+  .post(auth('manageTrainingSchedules'), validate(addAttendeeSchema), ctrl.addAttendee)
+  .get(auth('getTrainingSchedules'), ctrl.getAttendees);
+
+router.delete('/attendees/:attendeeId', auth('manageTrainingSchedules'), ctrl.removeAttendee);
 
 router.route('/')
   .post(auth('manageTrainingSchedules'), validate(createSchema), ctrl.createTrainingSchedule)

@@ -27,7 +27,10 @@ export interface CreateInvoiceInput {
   issued_date: string;
   due_date?: string | null;
   notes?: string | null;
+  wht_enabled?: boolean;
   withholding_tax_rate?: number;
+  vat_enabled?: boolean;
+  vat_rate?: number;
   line_items: InvoiceLineItemInput[];
 }
 
@@ -35,6 +38,7 @@ export interface CreateInvoiceInput {
 export interface InvoiceListResponse extends PaginatedResponse<Invoice> {
   grand_subtotal: number;
   grand_wht: number;
+  grand_vat: number;
   grand_total: number;
 }
 

@@ -2,6 +2,8 @@ const express = require('express');
 const authRoute             = require('./auth.route');
 const userRoute              = require('./user.route');
 const invoiceRoute           = require('./invoice.route');
+const expenseRoute           = require('./expense.route');
+const dashboardRoute         = require('./dashboard.route');
 const erpRoute                = require('./erp.route');
 const customerRoute           = require('./customer.route');
 const weaponRoute             = require('./weapon.route');
@@ -19,6 +21,8 @@ const defaultRoutes = [
   { path: '/auth',               route: authRoute },
   { path: '/users',              route: userRoute },
   { path: '/invoices',           route: invoiceRoute },
+  { path: '/expenses',           route: expenseRoute },
+  { path: '/dashboard',          route: dashboardRoute },
   { path: '/erp',                route: erpRoute },
   { path: '/customers',          route: customerRoute },
   { path: '/weapons',            route: weaponRoute },

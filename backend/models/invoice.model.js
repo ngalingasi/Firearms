@@ -41,11 +41,15 @@ const generateInvoiceNumber = async () => {
   return `${prefix}-${pad(seq, 2)}`;
 };
 
-const recalcTotals = (lines, whtRate) => {
-  const subtotal            = lines.reduce((s, l) => s + Number(l.line_total), 0);
-  const withholding_tax_amount = parseFloat((subtotal * (whtRate / 100)).toFixed(2));
-  const total_amount        = parseFloat((subtotal - withholding_tax_amount).toFixed(2));
-  return { subtotal: parseFloat(subtotal.toFixed(2)), withholding_tax_amount, total_amount };
+/** total_amount = subtotal + vat_amount - withholding_tax_amount. Both taxes
+ *  computed on the subtotal independently (not on each other). A disabled
+ *  tax contributes 0 regardless of its stored rate. */
+const recalcTotals = (lines, { whtEnabled, whtRate, vatEnabled, vatRate }) => {
+  const subtotal = lines.reduce((s, l) => s + Number(l.line_total), 0);
+  const withholding_tax_amount = whtEnabled ? parseFloat((subtotal * (whtRate / 100)).toFixed(2)) : 0;
+  const vat_amount             = vatEnabled ? parseFloat((subtotal * (vatRate / 100)).toFixed(2)) : 0;
+  const total_amount = parseFloat((subtotal + vat_amount - withholding_tax_amount).toFixed(2));
+  return { subtotal: parseFloat(subtotal.toFixed(2)), withholding_tax_amount, vat_amount, total_amount };
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -207,6 +211,7 @@ const getInvoices = async ({ page, limit, customer_id, status, date_from, date_t
     `SELECT
        COALESCE(SUM(inv.subtotal), 0)               AS grand_subtotal,
        COALESCE(SUM(inv.withholding_tax_amount), 0)  AS grand_wht,
+       COALESCE(SUM(inv.vat_amount), 0)              AS grand_vat,
        COALESCE(SUM(inv.total_amount), 0)            AS grand_total
      FROM invoices inv JOIN customers c ON c.customer_id=inv.customer_id WHERE ${where}`,
     params
@@ -229,6 +234,7 @@ const getInvoices = async ({ page, limit, customer_id, status, date_from, date_t
   const result = paginate(rows, total);
   result.grand_subtotal = Number(sums.grand_subtotal);
   result.grand_wht      = Number(sums.grand_wht);
+  result.grand_vat      = Number(sums.grand_vat);
   result.grand_total    = Number(sums.grand_total);
   return result;
 };
@@ -237,7 +243,8 @@ const createInvoice = async (body, createdBy) => {
   const {
     customer_id, schedule_id = null, issued_date, due_date = null,
     notes = null,
-    withholding_tax_rate = 0,
+    wht_enabled = true, withholding_tax_rate = 0,
+    vat_enabled = true, vat_rate = 18,
     line_items = [],   // array of { item_id?, schedule_id?, description, unit, quantity, unit_price, sort_order? }
   } = body;
 
@@ -246,7 +253,10 @@ const createInvoice = async (body, createdBy) => {
   if (!line_items.length) throw new ApiError(httpStatus.BAD_REQUEST, 'At least one line item is required');
 
   const invoice_number = await generateInvoiceNumber();
+  const whtEnabled = !!wht_enabled;
+  const vatEnabled = !!vat_enabled;
   const whtRate = parseFloat(withholding_tax_rate) || 0;
+  const vatRate = parseFloat(vat_rate) || 0;
 
   const preparedLines = line_items.map((l, idx) => {
     const qty   = parseFloat(l.quantity)   || 0;
@@ -263,16 +273,18 @@ const createInvoice = async (body, createdBy) => {
     };
   });
 
-  const { subtotal, withholding_tax_amount, total_amount } = recalcTotals(preparedLines, whtRate);
+  const { subtotal, withholding_tax_amount, vat_amount, total_amount } = recalcTotals(preparedLines, { whtEnabled, whtRate, vatEnabled, vatRate });
 
   return transaction(async (conn) => {
     const r = await connQuery(conn,
       `INSERT INTO invoices
          (invoice_number, customer_id, schedule_id, issued_date, due_date, notes,
-          withholding_tax_rate, subtotal, withholding_tax_amount, total_amount, created_by)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+          withholding_tax_rate, wht_enabled, vat_enabled, vat_rate,
+          subtotal, withholding_tax_amount, vat_amount, total_amount, created_by)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       [invoice_number, customer_id, schedule_id, issued_date, due_date, notes,
-       whtRate, subtotal, withholding_tax_amount, total_amount, createdBy]
+       whtRate, whtEnabled ? 1 : 0, vatEnabled ? 1 : 0, vatRate,
+       subtotal, withholding_tax_amount, vat_amount, total_amount, createdBy]
     );
     const invoiceId = r.insertId;
 
@@ -295,15 +307,19 @@ const updateInvoice = async (id, body, updatedBy) => {
   if (inv.status !== 'invoiced')
     throw new ApiError(httpStatus.CONFLICT, 'Only invoiced (unapproved) invoices can be edited');
 
-  const whtRate = body.withholding_tax_rate !== undefined
-    ? parseFloat(body.withholding_tax_rate)
-    : parseFloat(inv.withholding_tax_rate);
+  const whtEnabled = body.wht_enabled !== undefined ? !!body.wht_enabled : !!inv.wht_enabled;
+  const vatEnabled = body.vat_enabled !== undefined ? !!body.vat_enabled : !!inv.vat_enabled;
+  const whtRate = body.withholding_tax_rate !== undefined ? parseFloat(body.withholding_tax_rate) : parseFloat(inv.withholding_tax_rate);
+  const vatRate = body.vat_rate            !== undefined ? parseFloat(body.vat_rate)            : parseFloat(inv.vat_rate);
 
   return transaction(async (conn) => {
     const hFields = []; const hParams = [];
-    const hAllowed = ['due_date', 'notes', 'withholding_tax_rate', 'schedule_id'];
+    const hAllowed = ['due_date', 'notes', 'withholding_tax_rate', 'schedule_id', 'wht_enabled', 'vat_enabled', 'vat_rate'];
     for (const k of hAllowed) {
-      if (body[k] !== undefined) { hFields.push(`${k}=?`); hParams.push(body[k]); }
+      if (body[k] !== undefined) {
+        const v = (k === 'wht_enabled' || k === 'vat_enabled') ? (body[k] ? 1 : 0) : body[k];
+        hFields.push(`${k}=?`); hParams.push(v);
+      }
     }
 
     let lines = inv.line_items;
@@ -325,9 +341,9 @@ const updateInvoice = async (id, body, updatedBy) => {
       }
     }
 
-    const { subtotal, withholding_tax_amount, total_amount } = recalcTotals(lines, whtRate);
-    hFields.push('subtotal=?', 'withholding_tax_amount=?', 'total_amount=?', 'updated_by=?');
-    hParams.push(subtotal, withholding_tax_amount, total_amount, updatedBy, id);
+    const { subtotal, withholding_tax_amount, vat_amount, total_amount } = recalcTotals(lines, { whtEnabled, whtRate, vatEnabled, vatRate });
+    hFields.push('subtotal=?', 'withholding_tax_amount=?', 'vat_amount=?', 'total_amount=?', 'updated_by=?');
+    hParams.push(subtotal, withholding_tax_amount, vat_amount, total_amount, updatedBy, id);
     await connQuery(conn, `UPDATE invoices SET ${hFields.join(',')} WHERE invoice_id=?`, hParams);
 
     return id;

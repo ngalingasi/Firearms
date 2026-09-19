@@ -15,6 +15,7 @@ const Icon = {
   Schedule:  () => <svg className="w-[18px] h-[18px] flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}><path strokeLinecap="round" strokeLinejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" /></svg>,
   Result:    () => <svg className="w-[18px] h-[18px] flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}><path strokeLinecap="round" strokeLinejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>,
   Invoice:   () => <svg className="w-[18px] h-[18px] flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}><path strokeLinecap="round" strokeLinejoin="round" d="M9 14l2 2 4-4m6-2a9 9 0 11-18 0 9 9 0 0118 0zM9 9h.01M15 9h.01M12 6v.01" /></svg>,
+  Expense:   () => <svg className="w-[18px] h-[18px] flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}><path strokeLinecap="round" strokeLinejoin="round" d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h1m4 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H10a2 2 0 00-2 2v6a2 2 0 002 2z" /></svg>,
 };
 
 type NavItem = { name: string; icon: React.ReactNode; path: string };
@@ -34,7 +35,8 @@ const BASE_NAV: NavItem[] = [
 // narrower still — only training_system_admin, training_admin, and
 // management_reporting have it (not even instructor itself). Invoices is
 // narrower yet — training_system_admin, finance_officer, and
-// management_reporting only. See backend/config/roles.js.
+// management_reporting only. See backend/config/roles.js. Expenses shares
+// the exact same visibility scope as Invoices.
 const WEAPONS_NAV:      NavItem = { name: "Weapons",         icon: <Icon.Weapons />,    path: "/weapons" };
 const SYLLABUS_NAV:     NavItem = { name: "Syllabuses",      icon: <Icon.Syllabus />,   path: "/syllabuses" };
 const CENTERS_NAV:      NavItem = { name: "Training Centers",icon: <Icon.Center />,     path: "/training-centers" };
@@ -43,6 +45,7 @@ const SCHEDULES_NAV:    NavItem = { name: "Training Schedules", icon: <Icon.Sche
 const RESULTS_NAV:      NavItem = { name: "Training Results",   icon: <Icon.Result />,   path: "/training-results" };
 const INSTRUCTORS_NAV:  NavItem = { name: "Instructors",     icon: <Icon.Instructor />, path: "/instructors" };
 const INVOICES_NAV:     NavItem = { name: "Invoices",        icon: <Icon.Invoice />,    path: "/invoices" };
+const EXPENSES_NAV:     NavItem = { name: "Expenses",        icon: <Icon.Expense />,    path: "/expenses" };
 
 const ADMIN_NAV: NavItem[] = [
   { name: "Users", icon: <Icon.Users />, path: "/users" },
@@ -66,7 +69,7 @@ export default function AppSidebar() {
     ...BASE_NAV,
     ...(showWeapons ? [WEAPONS_NAV, SYLLABUS_NAV, CENTERS_NAV, MODULES_NAV, SCHEDULES_NAV, RESULTS_NAV] : []),
     ...(showInstructors ? [INSTRUCTORS_NAV] : []),
-    ...(showInvoices ? [INVOICES_NAV] : []),
+    ...(showInvoices ? [INVOICES_NAV, EXPENSES_NAV] : []),
     ...(isAdmin ? ADMIN_NAV : []),
   ];
 

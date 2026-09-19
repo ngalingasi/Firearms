@@ -12,7 +12,7 @@ import ChangePassword  from "./pages/AuthPages/ChangePassword";
 
 // ── Dashboard (generic placeholder — replace with a firearms-specific
 //    dashboard once that reporting UI is built) ───────────────────────────────
-import Analytics        from "./pages/Dashboard/Analytics";
+import DashboardPage    from "./pages/Dashboard/DashboardPage";
 
 // ── Firearms domain (Phase 2: Customers + Weapons; Phase 3: Syllabuses;
 //    Phase 4: Training Centers + Instructors; Phase 5: Training Modules;
@@ -27,6 +27,13 @@ import TrainingModulesPage  from "./pages/TrainingModules/TrainingModulesPage";
 import TrainingSchedulesPage from "./pages/TrainingSchedules/TrainingSchedulesPage";
 import TrainingResultsPage  from "./pages/TrainingResults/TrainingResultsPage";
 import InvoicesPage         from "./pages/Invoices/InvoicesPage";
+import InvoiceFormPage      from "./pages/Invoices/InvoiceFormPage";
+import InvoiceDetailPage    from "./pages/Invoices/InvoiceDetailPage";
+import InvoiceItemsPage     from "./pages/Invoices/InvoiceItemsPage";
+import ExpensesPage         from "./pages/Expenses/ExpensesPage";
+import ExpenseFormPage      from "./pages/Expenses/ExpenseFormPage";
+import ExpenseDetailPage    from "./pages/Expenses/ExpenseDetailPage";
+import ExpenseItemsPage     from "./pages/Expenses/ExpenseItemsPage";
 
 // ── Admin / System ────────────────────────────────────────────────────────────
 import UsersPage       from "./pages/Users/UsersPage";
@@ -60,7 +67,7 @@ export default function App() {
           <Route element={<ProtectedRoute />}>
             <Route element={<AppLayout />}>
 
-              <Route index path="/" element={<Analytics />} />
+              <Route index path="/" element={<DashboardPage />} />
               <Route path="/customers"        element={<CustomersPage />} />
               <Route path="/weapons"          element={<WeaponsPage />} />
               <Route path="/syllabuses"       element={<SyllabusesPage />} />
@@ -86,6 +93,15 @@ export default function App() {
           <Route element={<ProtectedRoute allowedRoles={["training_system_admin", "finance_officer", "management_reporting"]} />}>
             <Route element={<AppLayout />}>
               <Route path="/invoices" element={<InvoicesPage />} />
+              <Route path="/invoices/new" element={<InvoiceFormPage />} />
+              <Route path="/invoices/items" element={<InvoiceItemsPage />} />
+              <Route path="/invoices/:invoiceId/edit" element={<InvoiceFormPage />} />
+              <Route path="/invoices/:invoiceId" element={<InvoiceDetailPage />} />
+              <Route path="/expenses" element={<ExpensesPage />} />
+              <Route path="/expenses/new" element={<ExpenseFormPage />} />
+              <Route path="/expenses/items" element={<ExpenseItemsPage />} />
+              <Route path="/expenses/:expenseId/edit" element={<ExpenseFormPage />} />
+              <Route path="/expenses/:expenseId" element={<ExpenseDetailPage />} />
             </Route>
           </Route>
 

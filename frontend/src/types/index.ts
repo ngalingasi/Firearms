@@ -304,8 +304,12 @@ export interface Invoice {
   status:                    'invoiced' | 'approved' | 'paid' | 'cancelled';
   notes?:                    string | null;
   withholding_tax_rate:      number;
+  wht_enabled:               boolean | number;
+  vat_enabled:               boolean | number;
+  vat_rate:                  number;
   subtotal:                  number;
   withholding_tax_amount:    number;
+  vat_amount:                number;
   total_amount:              number;
   approved_by_name?:         string | null;
   approved_at?:              string | null;
@@ -331,4 +335,41 @@ export interface OperatorConfig {
   bank_branch:   string;
 }
 
-// NOTE: this is the final firearms-domain type — all phases are now complete.
+// ── Expenses ─────────────────────────────────────────────────────────────────
+export interface ExpenseItem {
+  item_id:        number;
+  name:           string;
+  description?:   string | null;
+  default_rate:   number;
+  unit:           string;
+  status:         'active' | 'inactive';
+}
+
+export interface ExpenseLineItem {
+  line_id:            number;
+  expense_id:          number;
+  item_id?:             number | null;
+  catalog_item_name?:   string | null;
+  description:          string;
+  unit:                 string;
+  quantity:             number;
+  unit_price:           number;
+  line_total:           number;
+  sort_order:           number;
+}
+
+export interface Expense {
+  expense_id:               number;
+  expense_number:            string;
+  customer_id?:              number | null;
+  customer_full_name?:       string | null;
+  customer_company_name?:    string | null;
+  expense_date:              string;
+  notes?:                    string | null;
+  total_amount:              number;
+  created_by_name?:          string | null;
+  line_count?:               number;
+  line_items?:               ExpenseLineItem[];
+  created_at?:               string;
+  updated_at?:               string;
+}

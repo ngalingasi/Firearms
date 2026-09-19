@@ -7,7 +7,8 @@
  *                          no user management, no financial approval.
  * instructor             : Runs training sessions, records results, issues
  *                          certificates for their own sessions.
- * finance_officer        : Invoicing, payments, and financial reporting only.
+ * finance_officer        : Invoicing, expenses, payments, and financial
+ *                          reporting only.
  * data_entry_officer     : Front-desk/registration — customers, enrollments,
  *                          basic records. No financial approval.
  * management_reporting   : Read-only access across the system for reporting.
@@ -28,6 +29,7 @@ const allRoles = {
     'issueCertificates',
     'viewInvoices',       'manageInvoices',
     'viewPayments',       'managePayments',
+    'viewExpenses',       'manageExpenses',
     'manageSystemSettings',
     'viewReports',
   ],
@@ -60,6 +62,7 @@ const allRoles = {
     'getCustomers',
     'viewInvoices',       'manageInvoices',
     'viewPayments',       'managePayments',
+    'viewExpenses',       'manageExpenses',
     'viewReports',
   ],
 
@@ -84,6 +87,7 @@ const allRoles = {
     'getTrainingResults',
     'viewInvoices',
     'viewPayments',
+    'viewExpenses',
     'viewReports',
   ],
 };

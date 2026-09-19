@@ -11,6 +11,8 @@ export { trainingModulesApi } from './trainingModules';
 export { trainingSchedulesApi } from './trainingSchedules';
 export { trainingResultsApi } from './trainingResults';
 export { invoicesApi } from './invoices';
+export { expensesApi } from './expenses';
+export { dashboardApi } from './dashboard';
 
 // ── Users ─────────────────────────────────────────────────────────────────────
 export const usersApi = {

@@ -3,3 +3,5 @@ backend/node_modules/*
 frontend/node_modules/*
 backend/.env
 frontend/dist/*
+# Executive signature/stamp image — sensitive, never committed (same handling as CSMIS's Api/private)
+backend/private/*

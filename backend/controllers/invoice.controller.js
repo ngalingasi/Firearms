@@ -1,12 +1,27 @@
 'use strict';
 
 const fs           = require('fs');
+const path         = require('path');
 const httpStatus   = require('http-status');
 const catchAsync   = require('../utils/catchAsync');
 const ApiError     = require('../utils/ApiError');
 const invoiceModel = require('../models/invoice.model');
 const gepgInvoices = require('../services/gepgInvoiceService');
 const logger       = require('../config/logger');
+
+// The Executive Director's signature and stamp, printed on invoices. Kept
+// OUTSIDE every public folder (backend/private, gitignored) and handed out
+// only to signed-in users, so it cannot be downloaded and reused by anyone
+// who guesses an address — same handling as CSMIS's Api/private.
+const SIGNATURE_FILE = path.join(__dirname, '..', 'private', 'executive-signature.png');
+const getSignatureImage = (req, res) => {
+  if (!fs.existsSync(SIGNATURE_FILE)) {
+    return res.status(httpStatus.NOT_FOUND).json({ status: false, message: 'No signature image is set up' });
+  }
+  res.set('Cache-Control', 'private, max-age=3600');
+  res.set('Content-Type', 'image/png');
+  return res.sendFile(SIGNATURE_FILE);
+};
 
 // Like catchAsync, but the GePG actions also carry a `problems` list or a
 // Middleware `code`, which the generic error handler doesn't surface — this
@@ -168,7 +183,7 @@ const downloadPaymentFile = catchAsync(async (req, res) => {
 });
 
 module.exports = {
-  getOperatorConfig, updateOperatorConfig,
+  getOperatorConfig, updateOperatorConfig, getSignatureImage,
   createInvoiceItem, getInvoiceItems, getInvoiceItem, updateInvoiceItem, deleteInvoiceItem,
   createInvoice, getInvoices, getInvoice, updateInvoice,
   approveInvoice, cancelInvoice, getInvoicePrintData,

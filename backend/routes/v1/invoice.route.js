@@ -24,6 +24,9 @@ router.route('/operator-config')
   .get(auth('manageSystemSettings'),   ctrl.getOperatorConfig)
   .patch(auth('manageSystemSettings'), ctrl.updateOperatorConfig);
 
+// Signature/stamp image for the print view — anyone who can see an invoice can see what gets printed on it.
+router.get('/signature', auth('viewInvoices'), ctrl.getSignatureImage);
+
 // ── Invoice items catalog ──────────────────────────────────────────────────────
 router.route('/items')
   .post(auth('manageInvoices'), ctrl.createInvoiceItem)

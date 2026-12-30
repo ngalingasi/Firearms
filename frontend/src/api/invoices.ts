@@ -70,6 +70,7 @@ export interface InvoiceListResponse extends PaginatedResponse<Invoice> {
 export const invoicesApi = {
   // Operator config (letterhead details) — training_system_admin only
   getOperatorConfig:    ()                            => client.get<OperatorConfig>('/invoices/operator-config'),
+  getSignatureImage:    ()                            => client.get('/invoices/signature', { responseType: 'blob' }),
   updateOperatorConfig: (data: Partial<OperatorConfig>) => client.patch<OperatorConfig>('/invoices/operator-config', data),
 
   // Invoice items catalog

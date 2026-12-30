@@ -4,7 +4,7 @@ import { invoicesApi } from '../../api';
 import type { Invoice, OperatorConfig } from '../../types';
 import { FormTextArea } from '../../components/tpfcs/FormField';
 import { toast } from '../../components/tpfcs/Toast';
-import { openBrandedPrint, LOGO_URL } from '../../utils/printShell';
+import { openBrandedPrint, brandedHeaderHtml } from '../../utils/printShell';
 import { amountInWords } from '../../utils/numberToWords';
 
 const STATUS_STYLES: Record<Invoice['status'], string> = {
@@ -17,12 +17,39 @@ const STATUS_STYLES: Record<Invoice['status'], string> = {
 const money = (n: number | undefined | null) => (n ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const customerName = (inv: Invoice) => inv.customer_company_name || inv.customer_full_name || `Customer #${inv.customer_id}`;
 
+// Everything typed by a user (customer name, descriptions, notes) goes through
+// this before it is written into the print window.
+const esc = (v: unknown) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
+
+// Same GePG custIdTyp codes as the customer form's "ID Type" dropdown (see CustomersPage.tsx)
+const ID_TYPE_PRINT_LABELS: Record<string, string> = {
+  '1': 'NIN Number', '2': 'Zanzibar ID Number', '3': 'Driving Licence Number', '4': 'TIN Number', '5': 'ID Number',
+};
+
+// The Executive Director's signature and stamp. Fetched when the page opens (the print window has to be opened
+// right at the click, so the image cannot be awaited then). undefined = not loaded yet, null = none set up.
+let signatureUri: string | null | undefined;
+async function loadSignature() {
+  if (signatureUri) return;
+  try {
+    const res = await invoicesApi.getSignatureImage();
+    signatureUri = await new Promise<string>((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => resolve(String(fr.result));
+      fr.onerror = () => reject(fr.error);
+      fr.readAsDataURL(res.data);
+    });
+  } catch (e: any) {
+    if (e?.response?.status === 404) signatureUri = null; // not set up on this server: print without it
+  }
+}
+
 // 04-Dec-2026
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const dmy = (v?: string | null) => {
   if (!v) return '';
   const d = new Date(v);
-  if (isNaN(d.getTime())) return v;
+  if (isNaN(d.getTime())) return esc(v);
   return `${String(d.getDate()).padStart(2, '0')}-${MONTHS[d.getMonth()]}-${d.getFullYear()}`;
 };
 
@@ -30,14 +57,14 @@ function printInvoice(inv: Invoice, operator: OperatorConfig | null) {
   const lineRows = (inv.line_items || []).map((l, idx) => `
     <tr style="background:${idx % 2 === 0 ? '#fff' : '#f9f9f9'}">
       <td style="text-align:center">${idx + 1}</td>
-      <td>${l.description}</td>
-      <td style="text-align:center">${Number(l.quantity).toFixed(0)} ${l.unit ?? ''}</td>
+      <td>${esc(l.description)}</td>
+      <td style="text-align:center">${Number(l.quantity).toFixed(0)} ${esc(l.unit ?? '')}</td>
       <td style="text-align:right">${money(l.unit_price)}</td>
       <td style="text-align:right;font-weight:700">${money(l.line_total)}</td>
     </tr>`).join('');
 
   const participantRows = (inv.participants || []).map((pt, idx) => `
-    <tr><td>${idx + 1}</td><td>${pt.full_name}</td><td>${pt.mobile}</td>
+    <tr><td>${idx + 1}</td><td>${esc(pt.full_name)}</td><td>${esc(pt.mobile)}</td>
       <td style="text-align:right;font-weight:700">${money(pt.amount)}</td></tr>`).join('');
   const participantsBlock = participantRows ? `
   <table class="inv-table" style="margin-top:10px">
@@ -46,40 +73,44 @@ function printInvoice(inv: Invoice, operator: OperatorConfig | null) {
     <tbody>${participantRows}</tbody>
   </table>` : '';
 
-  const operatorLine = operator ? [operator.address, operator.phone, operator.email].filter(Boolean).join(' · ') : '';
+  const operatorLine = operator ? [operator.address, operator.phone, operator.email].filter(Boolean).map(esc).join(' · ') : '';
   const taxLine = operator && (operator.tin || operator.vrn)
-    ? [operator.tin ? `TIN: ${operator.tin}` : '', operator.vrn ? `VRN: ${operator.vrn}` : ''].filter(Boolean).join('   ·   ')
+    ? [operator.tin ? `TIN: ${esc(operator.tin)}` : '', operator.vrn ? `VRN: ${esc(operator.vrn)}` : ''].filter(Boolean).join('   ·   ')
     : '';
   const bankLine = operator && operator.bank_name
-    ? `<strong>Bank:</strong> ${operator.bank_name}${operator.bank_account ? ` · A/C: ${operator.bank_account}` : ''}${operator.bank_branch ? ` · Branch: ${operator.bank_branch}` : ''}`
+    ? `<strong>Bank:</strong> ${esc(operator.bank_name)}${operator.bank_account ? ` · A/C: ${esc(operator.bank_account)}` : ''}${operator.bank_branch ? ` · Branch: ${esc(operator.bank_branch)}` : ''}`
     : '';
 
+  // Bill To mirrors CSMIS's: name, then whichever ID the customer has (TIN/NIN/
+  // Zanzibar ID/Driving Licence/other — see the ID Type dropdown), then address.
+  const idLabel = inv.customer_id_type ? ID_TYPE_PRINT_LABELS[inv.customer_id_type] : null;
   const billTo = [
     `<div class="bt-title">Bill To:</div>`,
-    `<div>${customerName(inv)}</div>`,
-    inv.customer_phone ? `<div>${inv.customer_phone}</div>` : '',
-    inv.customer_email ? `<div>${inv.customer_email}</div>` : '',
+    `<div>${esc(customerName(inv))}</div>`,
+    idLabel && inv.customer_id_number ? `<div><strong>${idLabel}:</strong> ${esc(inv.customer_id_number)}</div>` : '',
+    inv.customer_phone ? `<div><strong>Phone:</strong> ${esc(inv.customer_phone)}</div>` : '',
+    inv.customer_email ? `<div><strong>Email:</strong> ${esc(inv.customer_email)}</div>` : '',
+    inv.customer_address ? `<div><strong>Address:</strong> ${esc(inv.customer_address)}</div>` : '',
   ].join('');
 
   const paymentStatus = inv.status === 'paid' ? 'PAID' : inv.status === 'cancelled' ? 'CANCELLED' : inv.status === 'approved' ? 'APPROVED' : 'UNPAID';
   const details = [
-    `<div><strong>Invoice#:</strong> ${inv.invoice_number}</div>`,
-    `<div><strong>Issued:</strong> ${dmy(inv.issued_date)}</div>`,
-    inv.due_date ? `<div><strong>Due:</strong> ${dmy(inv.due_date)}</div>` : '',
-    `<div><strong>Status:</strong> <span class="status-pill status-${inv.status}">${paymentStatus}</span></div>`,
-    `<div><strong>Printed:</strong> ${dmy(new Date().toISOString())}</div>`,
+    `<div><strong>Invoice#:</strong> ${esc(inv.invoice_number)}</div>`,
+    `<div><strong>Issued Date:</strong> ${dmy(inv.issued_date)}</div>`,
+    inv.due_date ? `<div><strong>Due Date:</strong> ${dmy(inv.due_date)}</div>` : '',
+    `<div><strong>Payment status:</strong> ${paymentStatus}</div>`,
+    `<div><strong>Printed Date:</strong> ${dmy(new Date().toISOString())}</div>`,
   ].join('');
 
+  // Shown only when GePG has given the bill a control number (not while waiting, and not once it is cancelled or expired)
   const controlNumberBlock = inv.control_number && inv.control_number_status === 'issued'
     ? `<div class="pay-title"><strong>Payment Details:</strong></div>
-       <div>Pay via GePG Control Number: <strong>${inv.control_number}</strong></div>`
+       <div>Pay Through ${esc(operator?.name ?? 'Firearm Training Management System')} Control Number: <strong>${esc(inv.control_number)}</strong></div>`
     : '';
 
   const css = `
     body{font-family:Arial,Helvetica,sans-serif;font-size:10pt;color:#000}
-    .op-header{display:flex;align-items:center;gap:14px;margin-bottom:10px}
-    .op-header img{width:20mm;height:20mm;object-fit:contain;flex-shrink:0}
-    .op-name{font-size:14pt;font-weight:900;letter-spacing:0.5px}
+    .op-name{font-size:10pt;font-weight:700;margin-top:5px}
     .op-line{font-size:8.5pt;color:#444;margin-top:2px}
     .divider{border-top:2px solid #1b2a4a;margin:0 0 14px}
     .doc-title{font-size:13pt;font-weight:900;text-align:center;letter-spacing:1px;margin-bottom:14px}
@@ -104,19 +135,18 @@ function printInvoice(inv: Invoice, operator: OperatorConfig | null) {
     .totals .total-row{font-weight:900;font-size:11pt;border-top:2px solid #000}
     .after-totals{margin-top:16px;font-size:10pt;line-height:1.7}
     .after-totals .pay-title{margin-top:4px}
+    .signature{margin-top:26px;text-align:center;page-break-inside:avoid}
+    .signature img{width:230px;height:auto;display:block;margin:0 auto}
     .notes{margin-top:12px;font-size:8.5pt;color:#444;border-top:1px solid #ccc;padding-top:8px}
     .footer{margin-top:16px;font-size:8pt;color:#666;text-align:center}
   `;
 
   const body = `
-  <div class="op-header">
-    <img src="${LOGO_URL}" alt="Logo" />
-    <div>
-      <div class="op-name">${operator?.name ?? 'Firearm Training Management System'}</div>
-      ${operatorLine ? `<div class="op-line">${operatorLine}</div>` : ''}
-      ${taxLine ? `<div class="op-line">${taxLine}</div>` : ''}
-    </div>
-  </div>
+  ${brandedHeaderHtml(`
+    <div class="op-name">${operator?.name ?? 'Firearm Training Management System'}</div>
+    ${operatorLine ? `<div class="op-line">${operatorLine}</div>` : ''}
+    ${taxLine ? `<div class="op-line">${taxLine}</div>` : ''}
+  `)}
   <div class="divider"></div>
   <div class="doc-title">INVOICE</div>
   <table class="head-table"><tr>
@@ -140,12 +170,13 @@ function printInvoice(inv: Invoice, operator: OperatorConfig | null) {
     <tr class="total-row"><td>TOTAL</td><td style="text-align:right">${money(inv.total_amount)}</td></tr>
   </table>
   <div class="after-totals">
-    <div><strong>Amount in Words:</strong> ${amountInWords(inv.total_amount)}</div>
+    <div><strong>Amount in Words:</strong> ${esc(amountInWords(inv.total_amount))}</div>
     ${controlNumberBlock}
   </div>
-  ${inv.notes ? `<div class="notes">${String(inv.notes).replace(/\n/g, '<br>')}</div>` : ''}
+  ${inv.notes ? `<div class="notes">${esc(inv.notes).replace(/\n/g, '<br>')}</div>` : ''}
   ${bankLine ? `<div class="notes">${bankLine}</div>` : ''}
-  <div class="footer">${inv.invoice_number}</div>`;
+  ${signatureUri ? `<div class="signature"><img src="${signatureUri}" alt="Executive Director" /></div>` : ''}
+  <div class="footer">${esc(inv.invoice_number)}</div>`;
 
   openBrandedPrint({ title: `Invoice ${inv.invoice_number}`, body, css, features: 'width=900,height=700' });
 }
@@ -265,6 +296,8 @@ export default function InvoiceDetailPage() {
   useEffect(() => {
     invoicesApi.getOperatorConfig().then(res => setOperator(res.data)).catch(() => {});
   }, []);
+
+  useEffect(() => { loadSignature(); }, []);
 
   // the "sent, waiting" note only makes sense while waiting; drop it once GePG has answered
   const gepgState = invoice?.control_number_status;

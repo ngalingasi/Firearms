@@ -13,6 +13,7 @@ const instructorRoute         = require('./instructor.route');
 const trainingModuleRoute     = require('./trainingModule.route');
 const trainingScheduleRoute   = require('./trainingSchedule.route');
 const trainingResultRoute     = require('./trainingResult.route');
+const gfsCodeRoute            = require('./gfsCode.route');
 const config = require('../../config/config');
 
 const router = express.Router();
@@ -32,6 +33,7 @@ const defaultRoutes = [
   { path: '/training-modules',   route: trainingModuleRoute },
   { path: '/training-schedules', route: trainingScheduleRoute },
   { path: '/training-results',   route: trainingResultRoute },
+  { path: '/gfs-codes',          route: gfsCodeRoute },
 ];
 
 defaultRoutes.forEach(({ path, route }) => router.use(path, route));

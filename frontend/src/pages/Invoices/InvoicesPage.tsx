@@ -1,10 +1,9 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router';
 import { invoicesApi } from '../../api';
-import type { Invoice, OperatorConfig } from '../../types';
+import type { Invoice } from '../../types';
 import type { InvoiceListResponse } from '../../api/invoices';
-import Modal from '../../components/tpfcs/Modal';
-import { FormInput, FormTextArea } from '../../components/tpfcs/FormField';
+import { FormDateInput } from '../../components/tpfcs/FormField';
 import { toast } from '../../components/tpfcs/Toast';
 import { useAuth } from '../../store/authStore';
 
@@ -17,61 +16,7 @@ const STATUS_STYLES: Record<Invoice['status'], string> = {
 
 const money = (n: number | undefined | null) => (n ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const customerName = (inv: Invoice) => inv.customer_company_name || inv.customer_full_name || `Customer #${inv.customer_id}`;
-
-// ── Operator settings modal — stays a modal (tucked-away admin form, not a CRUD flow) ──
-function OperatorSettingsForm({ onClose }: { onClose: () => void }) {
-  const [config, setConfig] = useState<OperatorConfig | null>(null);
-  const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    invoicesApi.getOperatorConfig()
-      .then(res => setConfig(res.data))
-      .catch((err: any) => toast.error('Failed to load settings', err?.response?.data?.message ?? 'Please try again'));
-  }, []);
-
-  const set = (k: keyof OperatorConfig, v: string) => setConfig(c => c ? { ...c, [k]: v } : c);
-
-  const save = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!config) return;
-    setSaving(true);
-    try {
-      await invoicesApi.updateOperatorConfig(config);
-      toast.success('Settings saved');
-      onClose();
-    } catch (err: any) {
-      toast.error('Save failed', err?.response?.data?.message ?? 'Please try again');
-    } finally { setSaving(false); }
-  };
-
-  if (!config) return <div className="h-40 flex items-center justify-center text-gray-400 text-sm">Loading...</div>;
-
-  return (
-    <form onSubmit={save} className="space-y-4">
-      <FormInput label="Operator / Company Name" value={config.name} onChange={e => set('name', e.target.value)} />
-      <FormTextArea label="Address" value={config.address} onChange={e => set('address', e.target.value)} />
-      <div className="grid grid-cols-2 gap-3">
-        <FormInput label="Phone" value={config.phone} onChange={e => set('phone', e.target.value)} />
-        <FormInput label="Email" type="email" value={config.email} onChange={e => set('email', e.target.value)} />
-      </div>
-      <div className="grid grid-cols-2 gap-3">
-        <FormInput label="TIN" value={config.tin} onChange={e => set('tin', e.target.value)} />
-        <FormInput label="VRN" value={config.vrn} onChange={e => set('vrn', e.target.value)} />
-      </div>
-      <div className="grid grid-cols-3 gap-3">
-        <FormInput label="Bank Name" value={config.bank_name} onChange={e => set('bank_name', e.target.value)} />
-        <FormInput label="Bank Account" value={config.bank_account} onChange={e => set('bank_account', e.target.value)} />
-        <FormInput label="Bank Branch" value={config.bank_branch} onChange={e => set('bank_branch', e.target.value)} />
-      </div>
-      <div className="flex justify-end gap-3 pt-2">
-        <button type="button" onClick={onClose} className="px-4 py-2 text-sm border border-gray-300 dark:border-gray-700 rounded-lg text-gray-600 dark:text-gray-400">Cancel</button>
-        <button type="submit" disabled={saving} className="px-5 py-2 text-sm font-medium bg-brand-500 text-white rounded-lg hover:bg-brand-600 disabled:opacity-50">
-          {saving ? 'Saving...' : 'Save Settings'}
-        </button>
-      </div>
-    </form>
-  );
-}
+const today = () => new Date().toISOString().slice(0, 10);
 
 // ── Main page ─────────────────────────────────────────────────────────────────
 export default function InvoicesPage() {
@@ -83,8 +28,11 @@ export default function InvoicesPage() {
   const [loading,     setLoading]     = useState(true);
   const [search,      setSearch]      = useState('');
   const [statusFilter,setStatusFilter]= useState('');
+  // Defaults to today, so the list opens showing today's invoices rather
+  // than the whole history; "Show all dates" clears both to see everything.
+  const [dateFrom,    setDateFrom]    = useState(today());
+  const [dateTo,      setDateTo]      = useState(today());
   const [page,        setPage]        = useState(1);
-  const [settingsOpen,setSettingsOpen]= useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -93,12 +41,14 @@ export default function InvoicesPage() {
         page, limit: 12,
         search: search || undefined,
         status: statusFilter || undefined,
+        date_from: dateFrom || undefined,
+        date_to: dateTo || undefined,
       });
       setData(res.data);
     } catch (err: any) {
       toast.error('Failed to load invoices', err?.response?.data?.message ?? 'Please try again');
     } finally { setLoading(false); }
-  }, [page, search, statusFilter]);
+  }, [page, search, statusFilter, dateFrom, dateTo]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -107,29 +57,24 @@ export default function InvoicesPage() {
       <div className="flex items-center justify-between flex-wrap gap-2">
         <div>
           <h1 className="text-xl font-bold text-gray-800 dark:text-white">Invoices</h1>
-          <p className="text-sm text-gray-500 dark:text-gray-400 mt-0.5">{data?.totalResults ?? 0} total invoices</p>
+          <p className="text-sm text-gray-500 dark:text-gray-400 mt-0.5">{data?.totalResults ?? 0} invoices{dateFrom || dateTo ? ' in range' : ''}</p>
         </div>
         <div className="flex gap-2">
-          {isSuperAdmin && (
-            <button onClick={() => setSettingsOpen(true)} className="px-4 py-2 text-sm font-medium border border-gray-300 dark:border-gray-700 text-gray-700 dark:text-gray-300 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-800">
-              Operator Settings
+          {canManage && (
+            <button onClick={() => navigate('/invoices/setup')} className="px-4 py-2 text-sm font-medium border border-gray-300 dark:border-gray-700 text-gray-700 dark:text-gray-300 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-800">
+              Setup
             </button>
           )}
           {canManage && (
-            <>
-              <button onClick={() => navigate('/invoices/items')} className="px-4 py-2 text-sm font-medium border border-gray-300 dark:border-gray-700 text-gray-700 dark:text-gray-300 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-800">
-                Manage Items
-              </button>
-              <button onClick={() => navigate('/invoices/new')} className="flex items-center gap-2 px-4 py-2 text-sm font-medium bg-brand-500 text-white rounded-lg hover:bg-brand-600">
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" /></svg>
-                New Invoice
-              </button>
-            </>
+            <button onClick={() => navigate('/invoices/new')} className="flex items-center gap-2 px-4 py-2 text-sm font-medium bg-brand-500 text-white rounded-lg hover:bg-brand-600">
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" /></svg>
+              New Invoice
+            </button>
           )}
         </div>
       </div>
 
-      <div className="flex gap-3 flex-wrap">
+      <div className="flex gap-3 flex-wrap items-end">
         <input type="text" placeholder="Search invoice #, customer..." value={search}
           onChange={e => { setSearch(e.target.value); setPage(1); }}
           className="flex-1 min-w-[200px] rounded-lg border border-gray-300 dark:border-gray-700 px-3 py-2 text-sm dark:bg-gray-900 dark:text-white focus:outline-none focus:border-brand-400" />
@@ -141,6 +86,18 @@ export default function InvoicesPage() {
           <option value="paid">Paid</option>
           <option value="cancelled">Cancelled</option>
         </select>
+        <div className="w-40">
+          <FormDateInput id="invoices-date-from" label="Issued from" value={dateFrom} onChange={v => { setDateFrom(v); setPage(1); }} />
+        </div>
+        <div className="w-40">
+          <FormDateInput id="invoices-date-to" label="Issued to" value={dateTo} onChange={v => { setDateTo(v); setPage(1); }} />
+        </div>
+        {(dateFrom || dateTo) && (
+          <button onClick={() => { setDateFrom(''); setDateTo(''); setPage(1); }}
+            className="px-3 py-2 text-xs text-gray-500 dark:text-gray-400 hover:text-brand-600 dark:hover:text-brand-400 underline">
+            Show all dates
+          </button>
+        )}
       </div>
 
       <div className="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 overflow-hidden">
@@ -203,10 +160,6 @@ export default function InvoicesPage() {
           </div>
         )}
       </div>
-
-      <Modal isOpen={settingsOpen} onClose={() => setSettingsOpen(false)} title="Operator Settings" size="md">
-        <OperatorSettingsForm onClose={() => setSettingsOpen(false)} />
-      </Modal>
     </div>
   );
 }

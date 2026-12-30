@@ -17,6 +17,7 @@ const httpStatus         = require('http-status');
 const { query, transaction, connQuery } = require('../config/database');
 const ApiError           = require('../utils/ApiError');
 const { buildPagination } = require('../utils/paginate');
+const gfsCodeModel       = require('./gfsCode.model');
 
 // ─────────────────────────────────────────────────────────────────────────────
 // HELPERS
@@ -50,6 +51,56 @@ const recalcTotals = (lines, { whtEnabled, whtRate, vatEnabled, vatRate }) => {
   const vat_amount             = vatEnabled ? parseFloat((subtotal * (vatRate / 100)).toFixed(2)) : 0;
   const total_amount = parseFloat((subtotal + vat_amount - withholding_tax_amount).toFixed(2));
   return { subtotal: parseFloat(subtotal.toFixed(2)), withholding_tax_amount, vat_amount, total_amount };
+};
+
+/** Normalises + validates the participants array of a company invoice.
+ *  Returns rows ready to insert; amounts are additive to line items. */
+const prepareParticipants = async (conn, participants, customerId) => {
+  if (!participants || !participants.length) return [];
+
+  const [customer] = await connQuery(conn, 'SELECT customer_type FROM customers WHERE customer_id=?', [customerId]);
+  if (!customer) throw new ApiError(httpStatus.BAD_REQUEST, 'Customer not found');
+  if (customer.customer_type !== 'company') {
+    throw new ApiError(httpStatus.BAD_REQUEST, 'Participants can only be added to invoices billed to a company');
+  }
+
+  const rows = [];
+  for (const [idx, p] of participants.entries()) {
+    const full_name = String(p.full_name || '').trim();
+    const mobile    = String(p.mobile || '').trim();
+    const amount    = parseFloat(p.amount);
+    const n = idx + 1;
+    if (!full_name) throw new ApiError(httpStatus.BAD_REQUEST, `Participant ${n}: full_name is required`);
+    if (!mobile)    throw new ApiError(httpStatus.BAD_REQUEST, `Participant ${n}: mobile is required`);
+    if (!Number.isFinite(amount) || amount < 0) {
+      throw new ApiError(httpStatus.BAD_REQUEST, `Participant ${n}: amount must be a number >= 0`);
+    }
+
+    let attendee_id = p.attendee_id || null;
+    if (attendee_id) {
+      // An imported attendee must belong to an enrollment of THIS customer.
+      const [match] = await connQuery(conn,
+        `SELECT a.attendee_id FROM training_participant_attendees a
+         JOIN training_participants tp ON tp.participant_id = a.participant_id
+         WHERE a.attendee_id=? AND tp.customer_id=?`,
+        [attendee_id, customerId]
+      );
+      if (!match) throw new ApiError(httpStatus.BAD_REQUEST, `Participant ${n}: attendee does not belong to this company`);
+    }
+
+    rows.push({ attendee_id, full_name, mobile, amount: parseFloat(amount.toFixed(2)), sort_order: p.sort_order ?? idx });
+  }
+  return rows;
+};
+
+const insertParticipants = async (conn, invoiceId, rows) => {
+  for (const r of rows) {
+    await connQuery(conn,
+      `INSERT INTO invoice_participants (invoice_id, attendee_id, full_name, mobile, amount, sort_order)
+       VALUES (?,?,?,?,?,?)`,
+      [invoiceId, r.attendee_id, r.full_name, r.mobile, r.amount, r.sort_order]
+    );
+  }
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -94,11 +145,12 @@ const updateOperatorConfig = async (body, updatedBy) => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 const createInvoiceItem = async (body, createdBy) => {
-  const { name, description = null, default_rate = 0, unit = 'session', status = 'active' } = body;
+  const { name, description = null, default_rate = 0, unit = 'session', gfs_code = null, status = 'active' } = body;
+  if (gfs_code) await gfsCodeModel.assertUsable([gfs_code]);
   const r = await query(
-    `INSERT INTO invoice_items (name, description, default_rate, unit, status, created_by)
-     VALUES (?,?,?,?,?,?)`,
-    [name, description, parseFloat(default_rate), unit, status, createdBy]
+    `INSERT INTO invoice_items (name, description, default_rate, unit, gfs_code, status, created_by)
+     VALUES (?,?,?,?,?,?,?)`,
+    [name, description, parseFloat(default_rate), unit, gfs_code || null, status, createdBy]
   );
   return getInvoiceItemById(r.insertId);
 };
@@ -119,8 +171,9 @@ const getInvoiceItemById = async (id) => {
 
 const updateInvoiceItem = async (id, body, updatedBy) => {
   await getInvoiceItemById(id);
+  if (body.gfs_code) await gfsCodeModel.assertUsable([body.gfs_code]);
   const fields = []; const params = [];
-  const allowed = ['name', 'description', 'default_rate', 'unit', 'status'];
+  const allowed = ['name', 'description', 'default_rate', 'unit', 'gfs_code', 'status'];
   for (const k of allowed) {
     if (body[k] !== undefined) { fields.push(`${k}=?`); params.push(body[k]); }
   }
@@ -145,7 +198,7 @@ const getInvoiceById = async (id) => {
   const [inv] = await query(
     `SELECT inv.*,
        c.full_name AS customer_full_name, c.company_name AS customer_company_name,
-       c.address AS customer_address, c.contact_phone AS customer_phone,
+       c.customer_type AS customer_type, c.address AS customer_address, c.contact_phone AS customer_phone,
        c.contact_email AS customer_email, c.id_type AS customer_id_type,
        c.id_number AS customer_id_number,
        ua.full_name AS approved_by_name,
@@ -174,9 +227,19 @@ const getInvoiceById = async (id) => {
     [id]
   );
 
-  // Payment evidence
+  // Billed participants (company invoices)
+  inv.participants = await query(
+    'SELECT * FROM invoice_participants WHERE invoice_id=? ORDER BY sort_order, invoice_participant_id',
+    [id]
+  );
+
+  // Payment evidence — never select ip.evidence_path: it's the file's absolute
+  // server path (e.g. /var/www/.../uploads/evidence_...pdf), not something an
+  // API response should disclose. evidence_name (just the filename) is fine.
   inv.payments = await query(
-    `SELECT ip.*, u.full_name AS paid_by_name
+    `SELECT ip.payment_id, ip.invoice_id, ip.document_type, ip.amount_paid, ip.payment_method,
+            ip.payment_reference, ip.paid_at, ip.paid_by, ip.evidence_name, ip.notes, ip.created_at,
+            u.full_name AS paid_by_name
      FROM invoice_payments ip
      LEFT JOIN users u ON u.user_id = ip.paid_by
      WHERE ip.invoice_id=? ORDER BY ip.created_at DESC`,
@@ -245,18 +308,33 @@ const createInvoice = async (body, createdBy) => {
     notes = null,
     wht_enabled = true, withholding_tax_rate = 0,
     vat_enabled = true, vat_rate = 18,
-    line_items = [],   // array of { item_id?, schedule_id?, description, unit, quantity, unit_price, sort_order? }
+    pay_option = 1, min_pay_amount = null, // GePG billPayOption: 1 full,2 partial,3 exact,4 any,5 limited
+    participants = [], // company invoices only: { full_name, mobile, amount, attendee_id? }
+    line_items = [],   // array of { item_id?, schedule_id?, description, unit, quantity, unit_price, gfs_code?, sort_order? }
   } = body;
 
   if (!customer_id)  throw new ApiError(httpStatus.BAD_REQUEST, 'customer_id is required');
   if (!issued_date)  throw new ApiError(httpStatus.BAD_REQUEST, 'issued_date is required');
-  if (!line_items.length) throw new ApiError(httpStatus.BAD_REQUEST, 'At least one line item is required');
+  if (!line_items.length && !participants.length) {
+    throw new ApiError(httpStatus.BAD_REQUEST, 'At least one line item or participant is required');
+  }
 
   const invoice_number = await generateInvoiceNumber();
   const whtEnabled = !!wht_enabled;
   const vatEnabled = !!vat_enabled;
   const whtRate = parseFloat(withholding_tax_rate) || 0;
   const vatRate = parseFloat(vat_rate) || 0;
+  const payOption = [1, 2, 3, 4, 5].includes(Number(pay_option)) ? Number(pay_option) : 1;
+
+  // A line without its own gfs_code falls back to its catalog item's —
+  // looked up once here rather than per-line.
+  const itemIds = [...new Set(line_items.map((l) => l.item_id).filter(Boolean))];
+  const itemGfsCodes = itemIds.length
+    ? Object.fromEntries((await query(
+        `SELECT item_id, gfs_code FROM invoice_items WHERE item_id IN (${itemIds.map(() => '?').join(',')})`,
+        itemIds
+      )).map((r) => [r.item_id, r.gfs_code]))
+    : {};
 
   const preparedLines = line_items.map((l, idx) => {
     const qty   = parseFloat(l.quantity)   || 0;
@@ -268,22 +346,26 @@ const createInvoice = async (body, createdBy) => {
       unit:        l.unit        || 'session',
       quantity:    qty,
       unit_price:  price,
+      gfs_code:    l.gfs_code || (l.item_id ? itemGfsCodes[l.item_id] : null) || null,
       line_total:  parseFloat((qty * price).toFixed(2)),
       sort_order:  l.sort_order  ?? idx,
     };
   });
-
-  const { subtotal, withholding_tax_amount, vat_amount, total_amount } = recalcTotals(preparedLines, { whtEnabled, whtRate, vatEnabled, vatRate });
+  await gfsCodeModel.assertUsable(preparedLines.map((l) => l.gfs_code));
 
   return transaction(async (conn) => {
+    const participantRows = await prepareParticipants(conn, participants, customer_id);
+    const billable = [...preparedLines, ...participantRows.map(p => ({ line_total: p.amount }))];
+    const { subtotal, withholding_tax_amount, vat_amount, total_amount } = recalcTotals(billable, { whtEnabled, whtRate, vatEnabled, vatRate });
+
     const r = await connQuery(conn,
       `INSERT INTO invoices
          (invoice_number, customer_id, schedule_id, issued_date, due_date, notes,
-          withholding_tax_rate, wht_enabled, vat_enabled, vat_rate,
+          withholding_tax_rate, wht_enabled, vat_enabled, vat_rate, pay_option, min_pay_amount,
           subtotal, withholding_tax_amount, vat_amount, total_amount, created_by)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       [invoice_number, customer_id, schedule_id, issued_date, due_date, notes,
-       whtRate, whtEnabled ? 1 : 0, vatEnabled ? 1 : 0, vatRate,
+       whtRate, whtEnabled ? 1 : 0, vatEnabled ? 1 : 0, vatRate, payOption, min_pay_amount ? parseFloat(min_pay_amount) : null,
        subtotal, withholding_tax_amount, vat_amount, total_amount, createdBy]
     );
     const invoiceId = r.insertId;
@@ -291,12 +373,14 @@ const createInvoice = async (body, createdBy) => {
     for (const line of preparedLines) {
       await connQuery(conn,
         `INSERT INTO invoice_line_items
-           (invoice_id, item_id, schedule_id, description, unit, quantity, unit_price, line_total, sort_order)
-         VALUES (?,?,?,?,?,?,?,?,?)`,
+           (invoice_id, item_id, schedule_id, description, unit, quantity, unit_price, gfs_code, line_total, sort_order)
+         VALUES (?,?,?,?,?,?,?,?,?,?)`,
         [invoiceId, line.item_id, line.schedule_id, line.description,
-         line.unit, line.quantity, line.unit_price, line.line_total, line.sort_order]
+         line.unit, line.quantity, line.unit_price, line.gfs_code, line.line_total, line.sort_order]
       );
     }
+
+    await insertParticipants(conn, invoiceId, participantRows);
 
     return invoiceId;
   }).then(invoiceId => getInvoiceById(invoiceId));
@@ -314,7 +398,7 @@ const updateInvoice = async (id, body, updatedBy) => {
 
   return transaction(async (conn) => {
     const hFields = []; const hParams = [];
-    const hAllowed = ['due_date', 'notes', 'withholding_tax_rate', 'schedule_id', 'wht_enabled', 'vat_enabled', 'vat_rate'];
+    const hAllowed = ['due_date', 'notes', 'withholding_tax_rate', 'schedule_id', 'wht_enabled', 'vat_enabled', 'vat_rate', 'pay_option', 'min_pay_amount'];
     for (const k of hAllowed) {
       if (body[k] !== undefined) {
         const v = (k === 'wht_enabled' || k === 'vat_enabled') ? (body[k] ? 1 : 0) : body[k];
@@ -324,24 +408,48 @@ const updateInvoice = async (id, body, updatedBy) => {
 
     let lines = inv.line_items;
     if (body.line_items) {
+      const itemIds = [...new Set(body.line_items.map((l) => l.item_id).filter(Boolean))];
+      const itemGfsCodes = itemIds.length
+        ? Object.fromEntries((await connQuery(conn,
+            `SELECT item_id, gfs_code FROM invoice_items WHERE item_id IN (${itemIds.map(() => '?').join(',')})`,
+            itemIds
+          )).map((r) => [r.item_id, r.gfs_code]))
+        : {};
+      const resolvedCodes = body.line_items.map((l) => l.gfs_code || (l.item_id ? itemGfsCodes[l.item_id] : null) || null);
+      await gfsCodeModel.assertUsable(resolvedCodes);
+
       await connQuery(conn, 'DELETE FROM invoice_line_items WHERE invoice_id=?', [id]);
       lines = [];
       for (const [idx, l] of body.line_items.entries()) {
         const qty   = parseFloat(l.quantity)   || 0;
         const price = parseFloat(l.unit_price) || 0;
         const lineTotal = parseFloat((qty * price).toFixed(2));
+        const gfsCode = l.gfs_code || (l.item_id ? itemGfsCodes[l.item_id] : null) || null;
         await connQuery(conn,
           `INSERT INTO invoice_line_items
-             (invoice_id, item_id, schedule_id, description, unit, quantity, unit_price, line_total, sort_order)
-           VALUES (?,?,?,?,?,?,?,?,?)`,
+             (invoice_id, item_id, schedule_id, description, unit, quantity, unit_price, gfs_code, line_total, sort_order)
+           VALUES (?,?,?,?,?,?,?,?,?,?)`,
           [id, l.item_id || null, l.schedule_id || null, l.description || '',
-           l.unit || 'session', qty, price, lineTotal, l.sort_order ?? idx]
+           l.unit || 'session', qty, price, gfsCode, lineTotal, l.sort_order ?? idx]
         );
         lines.push({ line_total: lineTotal });
       }
     }
 
-    const { subtotal, withholding_tax_amount, vat_amount, total_amount } = recalcTotals(lines, { whtEnabled, whtRate, vatEnabled, vatRate });
+    // Participants: replace when provided, otherwise keep the existing rows.
+    let participantAmounts = inv.participants.map(p => ({ line_total: p.amount }));
+    if (body.participants) {
+      const rows = await prepareParticipants(conn, body.participants, inv.customer_id);
+      await connQuery(conn, 'DELETE FROM invoice_participants WHERE invoice_id=?', [id]);
+      await insertParticipants(conn, id, rows);
+      participantAmounts = rows.map(p => ({ line_total: p.amount }));
+    }
+
+    if (!lines.length && !participantAmounts.length) {
+      throw new ApiError(httpStatus.BAD_REQUEST, 'At least one line item or participant is required');
+    }
+
+    const { subtotal, withholding_tax_amount, vat_amount, total_amount } = recalcTotals([...lines, ...participantAmounts], { whtEnabled, whtRate, vatEnabled, vatRate });
     hFields.push('subtotal=?', 'withholding_tax_amount=?', 'vat_amount=?', 'total_amount=?', 'updated_by=?');
     hParams.push(subtotal, withholding_tax_amount, vat_amount, total_amount, updatedBy, id);
     await connQuery(conn, `UPDATE invoices SET ${hFields.join(',')} WHERE invoice_id=?`, hParams);
@@ -414,8 +522,26 @@ const addPaymentDocument = async (
      VALUES (?,?,?,?,?,?)`,
     [invoiceId, documentType, uploadedBy, filePath, fileName, notes]
   );
-  const [row] = await query('SELECT * FROM invoice_payments WHERE payment_id=?', [r.insertId]);
+  const [row] = await query(
+    `SELECT payment_id, invoice_id, document_type, amount_paid, payment_method,
+            payment_reference, paid_at, paid_by, evidence_name, notes, created_at
+     FROM invoice_payments WHERE payment_id=?`,
+    [r.insertId]
+  );
   return row;
+};
+
+/**
+ * The stored path + name for one payment document, scoped to the invoice it
+ * claims to belong to — both ids must match the same row, so a valid
+ * payment_id from a different invoice can't be used to reach this one.
+ */
+const getPaymentFile = async (invoiceId, paymentId) => {
+  const [row] = await query(
+    `SELECT evidence_path, evidence_name FROM invoice_payments WHERE invoice_id=? AND payment_id=?`,
+    [invoiceId, paymentId]
+  );
+  return row || null;
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -438,6 +564,6 @@ module.exports = {
   generateInvoiceNumber,
   createInvoice, getInvoices, getInvoiceById, updateInvoice,
   approveInvoice, cancelInvoice,
-  markAsPaid, addPaymentDocument,
+  markAsPaid, addPaymentDocument, getPaymentFile,
   getInvoicePrintData,
 };

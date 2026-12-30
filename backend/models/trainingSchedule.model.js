@@ -109,22 +109,30 @@ const PARTICIPANT_JOINS = `
   FROM training_participants p
   LEFT JOIN customers c ON c.customer_id = p.customer_id`;
 
+// Statuses that occupy a seat in a schedule (mirrors enrolled_count).
+const ACTIVE_ENROLLMENT_STATUSES = [ENROLLMENT_STATUSES.ENROLLED, ENROLLMENT_STATUSES.ATTENDED];
+
+// Must be called inside a transaction that already holds a FOR UPDATE lock on
+// the schedule row, so concurrent enroll/re-activate calls are serialized.
+const assertCapacityAvailable = async (conn, schedule) => {
+  if (!schedule.capacity) return;
+  const [{ activeCount }] = await connQuery(
+    conn,
+    `SELECT COUNT(*) AS activeCount FROM training_participants
+     WHERE schedule_id=? AND enrollment_status IN ('enrolled','attended')`,
+    [schedule.schedule_id]
+  );
+  if (activeCount >= schedule.capacity) {
+    throw new ApiError(httpStatus.BAD_REQUEST, 'Training schedule is at full capacity');
+  }
+};
+
 const enrollParticipant = async (scheduleId, customerId, creatorId) =>
   transaction(async (conn) => {
     const [schedule] = await connQuery(conn, 'SELECT * FROM training_schedules WHERE schedule_id=? FOR UPDATE', [scheduleId]);
     if (!schedule) throw new ApiError(httpStatus.NOT_FOUND, 'Training schedule not found');
 
-    if (schedule.capacity) {
-      const [{ activeCount }] = await connQuery(
-        conn,
-        `SELECT COUNT(*) AS activeCount FROM training_participants
-         WHERE schedule_id=? AND enrollment_status IN ('enrolled','attended')`,
-        [scheduleId]
-      );
-      if (activeCount >= schedule.capacity) {
-        throw new ApiError(httpStatus.BAD_REQUEST, 'Training schedule is at full capacity');
-      }
-    }
+    await assertCapacityAvailable(conn, schedule);
 
     const dup = await connQuery(
       conn, 'SELECT participant_id FROM training_participants WHERE schedule_id=? AND customer_id=?',
@@ -152,11 +160,32 @@ const getParticipantById = async (participantId) => {
 };
 
 const updateParticipantStatus = async (participantId, enrollmentStatus) => {
-  await getParticipantById(participantId);
   if (!Object.values(ENROLLMENT_STATUSES).includes(enrollmentStatus)) {
     throw new ApiError(httpStatus.BAD_REQUEST, 'Invalid enrollment_status');
   }
-  await query('UPDATE training_participants SET enrollment_status=? WHERE participant_id=?', [enrollmentStatus, participantId]);
+  await transaction(async (conn) => {
+    const [participant] = await connQuery(
+      conn, 'SELECT participant_id, schedule_id, enrollment_status FROM training_participants WHERE participant_id=?',
+      [participantId]
+    );
+    if (!participant) throw new ApiError(httpStatus.NOT_FOUND, 'Participant not found');
+
+    // Moving from a non-seat-holding status (no_show/withdrawn) back to an
+    // active one takes a seat, so capacity must be re-checked under lock.
+    const wasActive = ACTIVE_ENROLLMENT_STATUSES.includes(participant.enrollment_status);
+    const becomesActive = ACTIVE_ENROLLMENT_STATUSES.includes(enrollmentStatus);
+    if (becomesActive && !wasActive) {
+      const [schedule] = await connQuery(
+        conn, 'SELECT * FROM training_schedules WHERE schedule_id=? FOR UPDATE', [participant.schedule_id]
+      );
+      await assertCapacityAvailable(conn, schedule);
+    }
+
+    await connQuery(
+      conn, 'UPDATE training_participants SET enrollment_status=? WHERE participant_id=?',
+      [enrollmentStatus, participantId]
+    );
+  });
   return getParticipantById(participantId);
 };
 

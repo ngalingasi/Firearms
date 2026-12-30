@@ -443,6 +443,7 @@ CREATE TABLE IF NOT EXISTS `invoice_items` (
   `description`   TEXT                NULL,
   `default_rate`  DECIMAL(15,2)  NOT NULL DEFAULT 0,
   `unit`          VARCHAR(50)    NOT NULL DEFAULT 'session' COMMENT 'session | fixed | trainee | certificate | etc',
+  `gfs_code`      VARCHAR(20)        NULL COMMENT 'GePG revenue code billed for this item',
   `status`        ENUM('active','inactive') NOT NULL DEFAULT 'active',
   `created_by`    INT UNSIGNED        NULL,
   `updated_by`    INT UNSIGNED        NULL,
@@ -463,9 +464,28 @@ CREATE TABLE IF NOT EXISTS `invoices` (
   `status`                 ENUM('invoiced','approved','paid','cancelled') NOT NULL DEFAULT 'invoiced',
   `notes`                  TEXT                NULL COMMENT 'Bank details, payment instructions etc',
   `withholding_tax_rate`   DECIMAL(5,2)   NOT NULL DEFAULT 0.00 COMMENT 'WHT percentage, if applicable',
+  `wht_enabled`            TINYINT(1)     NOT NULL DEFAULT 1,
+  `vat_enabled`            TINYINT(1)     NOT NULL DEFAULT 1,
+  `vat_rate`               DECIMAL(5,2)   NOT NULL DEFAULT 18.00,
+  `vat_amount`             DECIMAL(15,2)  NOT NULL DEFAULT 0,
   `subtotal`               DECIMAL(15,2)  NOT NULL DEFAULT 0,
   `withholding_tax_amount` DECIMAL(15,2)  NOT NULL DEFAULT 0,
   `total_amount`           DECIMAL(15,2)  NOT NULL DEFAULT 0,
+  `pay_option`             TINYINT UNSIGNED NOT NULL DEFAULT 1 COMMENT 'GePG billPayOption: 1 full,2 partial,3 exact,4 any,5 limited',
+  `min_pay_amount`         DECIMAL(15,2)       NULL COMMENT 'Smallest instalment; only meaningful for pay_option 2/4/5',
+  `control_number`         VARCHAR(20)         NULL,
+  `control_number_status`  ENUM('none','requested','issued','failed','cancelled','expired') NOT NULL DEFAULT 'none',
+  `control_number_requested_at` DATETIME       NULL,
+  `control_number_requested_by` INT UNSIGNED   NULL,
+  `control_number_response` LONGTEXT           NULL COMMENT 'Raw last response from the Middleware, for troubleshooting',
+  `gepg_ref`               VARCHAR(100)        NULL COMMENT 'The billId sent to the Middleware (invoice_number, or -R1/-R2... after a refused retry)',
+  `gepg_bill_id`           VARCHAR(100)        NULL COMMENT 'The Middleware''s own bill id',
+  `gepg_sent_at`           DATETIME            NULL,
+  `gepg_sent_amount`       DECIMAL(15,2)       NULL,
+  `gepg_attempts`          INT UNSIGNED   NOT NULL DEFAULT 0 COMMENT 'Refused attempts; each gets its own -R<n> reference',
+  `gepg_failure_code`      VARCHAR(20)         NULL,
+  `gepg_failure_reason`    VARCHAR(500)        NULL,
+  `gepg_status_checked_at` DATETIME            NULL,
   `approved_by`            INT UNSIGNED        NULL,
   `approved_at`            DATETIME            NULL,
   `paid_at`                DATETIME            NULL,
@@ -482,6 +502,7 @@ CREATE TABLE IF NOT EXISTS `invoices` (
   INDEX `idx_invoice_schedule` (`schedule_id`),
   INDEX `idx_invoice_status`   (`status`),
   INDEX `idx_invoice_issued`   (`issued_date`),
+  INDEX `idx_invoice_gepg_ref` (`gepg_ref`),
   CONSTRAINT `fk_invoice_customer` FOREIGN KEY (`customer_id`)
     REFERENCES `customers` (`customer_id`) ON DELETE RESTRICT,
   CONSTRAINT `fk_invoice_schedule` FOREIGN KEY (`schedule_id`)
@@ -489,7 +510,8 @@ CREATE TABLE IF NOT EXISTS `invoices` (
   CONSTRAINT `fk_invoice_approved_by` FOREIGN KEY (`approved_by`) REFERENCES `users` (`user_id`) ON DELETE SET NULL,
   CONSTRAINT `fk_invoice_paid_by` FOREIGN KEY (`paid_by`) REFERENCES `users` (`user_id`) ON DELETE SET NULL,
   CONSTRAINT `fk_invoice_cancelled_by` FOREIGN KEY (`cancelled_by`) REFERENCES `users` (`user_id`) ON DELETE SET NULL,
-  CONSTRAINT `fk_invoice_created_by` FOREIGN KEY (`created_by`) REFERENCES `users` (`user_id`) ON DELETE SET NULL
+  CONSTRAINT `fk_invoice_created_by` FOREIGN KEY (`created_by`) REFERENCES `users` (`user_id`) ON DELETE SET NULL,
+  CONSTRAINT `fk_invoice_control_requested_by` FOREIGN KEY (`control_number_requested_by`) REFERENCES `users` (`user_id`) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ── 3.3 Invoice line items ───────────────────────────────────
@@ -502,6 +524,7 @@ CREATE TABLE IF NOT EXISTS `invoice_line_items` (
   `unit`          VARCHAR(50)    NOT NULL DEFAULT 'session',
   `quantity`      DECIMAL(10,2)  NOT NULL DEFAULT 1,
   `unit_price`    DECIMAL(15,2)  NOT NULL DEFAULT 0,
+  `gfs_code`      VARCHAR(20)        NULL COMMENT 'Copied from invoice_items.gfs_code at creation, editable per line',
   `line_total`    DECIMAL(15,2)  NOT NULL DEFAULT 0,
   `sort_order`    SMALLINT       NOT NULL DEFAULT 0,
   `created_at`    DATETIME       NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -514,15 +537,36 @@ CREATE TABLE IF NOT EXISTS `invoice_line_items` (
   CONSTRAINT `fk_line_schedule` FOREIGN KEY (`schedule_id`) REFERENCES `training_schedules` (`schedule_id`) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- ── 3.3b Invoice participants (company invoices) ─────────────
+CREATE TABLE IF NOT EXISTS `invoice_participants` (
+  `invoice_participant_id` INT UNSIGNED   NOT NULL AUTO_INCREMENT,
+  `invoice_id`             INT UNSIGNED   NOT NULL,
+  `attendee_id`            INT UNSIGNED       NULL,
+  `full_name`              VARCHAR(200)   NOT NULL,
+  `mobile`                 VARCHAR(30)    NOT NULL,
+  `amount`                 DECIMAL(15,2)  NOT NULL DEFAULT 0,
+  `sort_order`             SMALLINT       NOT NULL DEFAULT 0,
+  `created_at`             DATETIME       NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`invoice_participant_id`),
+  INDEX `idx_invpart_invoice` (`invoice_id`),
+  CONSTRAINT `fk_invpart_invoice`  FOREIGN KEY (`invoice_id`)  REFERENCES `invoices` (`invoice_id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_invpart_attendee` FOREIGN KEY (`attendee_id`) REFERENCES `training_participant_attendees` (`attendee_id`) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- ── 3.4 Invoice payments / evidence ──────────────────────────
 CREATE TABLE IF NOT EXISTS `invoice_payments` (
   `payment_id`      INT UNSIGNED    NOT NULL AUTO_INCREMENT,
   `invoice_id`      INT UNSIGNED    NOT NULL,
-  `document_type`   ENUM('evidence','receipt') NOT NULL DEFAULT 'evidence'
-                     COMMENT 'evidence = proof of payment uploaded by finance_officer, receipt = official receipt issued',
+  `source`          ENUM('manual','gepg') NOT NULL DEFAULT 'manual',
+  `document_type`   ENUM('evidence','receipt')     NULL DEFAULT NULL
+                     COMMENT 'evidence = proof of payment uploaded by finance_officer, receipt = official receipt issued; NULL for a GePG-sourced row (source=gepg)',
   `amount_paid`     DECIMAL(15,2)   NOT NULL DEFAULT 0,
   `payment_method`  VARCHAR(50)         NULL COMMENT 'e.g. bank_transfer, cash, mobile_money, cheque',
   `payment_reference` VARCHAR(100)      NULL,
+  `gepg_transaction_id` VARCHAR(100)    NULL UNIQUE COMMENT 'Dedupes repeated payment.received events',
+  `gepg_receipt`    VARCHAR(50)         NULL,
+  `channel`         VARCHAR(50)         NULL COMMENT 'e.g. MB (mobile banking), PSP channel code',
+  `psp_name`        VARCHAR(120)        NULL,
   `paid_at`         DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `paid_by`         INT UNSIGNED        NULL,
   `evidence_path`   VARCHAR(500)        NULL COMMENT 'Uploaded receipt file path',
@@ -534,6 +578,36 @@ CREATE TABLE IF NOT EXISTS `invoice_payments` (
   INDEX `idx_payment_type`    (`document_type`),
   CONSTRAINT `fk_payment_invoice` FOREIGN KEY (`invoice_id`) REFERENCES `invoices` (`invoice_id`) ON DELETE CASCADE,
   CONSTRAINT `fk_payment_paid_by` FOREIGN KEY (`paid_by`) REFERENCES `users` (`user_id`) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ── 3.5 GePG webhook events (dedup) ───────────────────────────
+CREATE TABLE IF NOT EXISTS `gepg_events` (
+  `id`         BIGINT UNSIGNED  NOT NULL AUTO_INCREMENT,
+  `event_id`   VARCHAR(64)      NOT NULL UNIQUE COMMENT 'From the Middleware; same event may be retried until acked 2xx',
+  `type`       VARCHAR(40)      NOT NULL COMMENT 'bill.approved | bill.rejected | payment.received | bill.paid | bill.cancelled | bill.expired | system.test',
+  `bill_ref`   VARCHAR(100)         NULL,
+  `payload`    LONGTEXT         NOT NULL,
+  `invoice_id` INT UNSIGNED         NULL,
+  `outcome`    VARCHAR(255)         NULL,
+  `created_at` DATETIME         NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  INDEX `idx_gepg_event_bill` (`bill_ref`),
+  INDEX `idx_gepg_event_invoice` (`invoice_id`),
+  CONSTRAINT `fk_gepg_event_invoice` FOREIGN KEY (`invoice_id`) REFERENCES `invoices` (`invoice_id`) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ── 3.6 GFS codes (saved list, picked by dropdown on invoice items/lines) ─
+CREATE TABLE IF NOT EXISTS `gfs_codes` (
+  `gfs_id`       INT UNSIGNED  NOT NULL AUTO_INCREMENT,
+  `code`         VARCHAR(20)   NOT NULL COMMENT 'The GFS code exactly as GePG knows it, e.g. 140401',
+  `description`  VARCHAR(255)  NOT NULL,
+  `status`       ENUM('active','inactive') NOT NULL DEFAULT 'active',
+  `created_by`   INT UNSIGNED      NULL,
+  `created_at`   DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at`   DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`gfs_id`),
+  UNIQUE KEY `uq_gfs_code` (`code`),
+  CONSTRAINT `fk_gfs_code_created_by` FOREIGN KEY (`created_by`) REFERENCES `users` (`user_id`) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ============================================================

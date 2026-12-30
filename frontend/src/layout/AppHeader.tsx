@@ -4,18 +4,10 @@ import { useSidebar }        from "../context/SidebarContext";
 import { ThemeToggleButton } from "../components/common/ThemeToggleButton";
 import NotificationDropdown  from "../components/header/NotificationDropdown";
 import UserDropdown          from "../components/header/UserDropdown";
-import { useAuth }           from "../store/authStore";
-
-const BoltIcon = () => (
-  <svg className="w-3.5 h-3.5 flex-shrink-0" fill="currentColor" viewBox="0 0 24 24">
-    <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" />
-  </svg>
-);
 
 const AppHeader: React.FC = () => {
   const [isApplicationMenuOpen, setApplicationMenuOpen] = useState(false);
   const { isMobileOpen, toggleSidebar, toggleMobileSidebar } = useSidebar();
-  const { isSuperAdmin } = useAuth();
 
   const handleToggle = () => {
     if (window.innerWidth >= 1024) toggleSidebar();
@@ -33,8 +25,6 @@ const AppHeader: React.FC = () => {
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
   }, []);
-
-  const headerBadgeText = isSuperAdmin ? "Training System Admin" : null;
 
   return (
     <header className="sticky top-0 flex w-full bg-white border-gray-200 z-99999 dark:border-gray-800 dark:bg-gray-900 lg:border-b">
@@ -59,31 +49,14 @@ const AppHeader: React.FC = () => {
             )}
           </button>
 
-          {/* Mobile: logo + name */}
+          {/* Mobile: logo */}
           <Link to="/" className="lg:hidden flex items-center gap-2">
             <img
               src="/images/logo/logo.png"
               alt="Logo"
               className="h-8 w-8 rounded object-contain"
             />
-            {headerBadgeText && (
-              <span className="text-sm font-semibold text-gray-800 dark:text-white truncate max-w-[140px]">
-                {headerBadgeText}
-              </span>
-            )}
           </Link>
-
-          {/* Desktop: context badge */}
-          {headerBadgeText && (
-            <span className={`hidden lg:inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border truncate max-w-[220px] ${
-              isSuperAdmin
-                ? "bg-purple-50 dark:bg-purple-500/10 text-purple-700 dark:text-purple-400 border-purple-200 dark:border-purple-500/30"
-                : "bg-brand-50 dark:bg-brand-500/10 text-brand-700 dark:text-brand-400 border-brand-200 dark:border-brand-500/30"
-            }`}>
-              {isSuperAdmin && <BoltIcon />}
-              {headerBadgeText}
-            </span>
-          )}
 
           {/* Mobile menu dots */}
           <button

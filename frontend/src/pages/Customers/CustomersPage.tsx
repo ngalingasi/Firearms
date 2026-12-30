@@ -5,6 +5,14 @@ import Modal from '../../components/tpfcs/Modal';
 import { FormInput, FormSelect, FormTextArea } from '../../components/tpfcs/FormField';
 import { toast } from '../../components/tpfcs/Toast';
 
+// Same 5 GePG custIdTyp values (and labels) as the Middleware's own Create
+// Bill form — id_type stores the code directly so invoices can bill GePG
+// with the right id type, unambiguously (no guessing from free text).
+const ID_TYPE_LABELS: Record<string, string> = {
+  '1': 'NIN', '2': 'Zanzibar ID', '3': 'Driving licence', '4': 'TIN', '5': 'Other ID',
+};
+const idTypeLabel = (v?: string | null) => (v ? ID_TYPE_LABELS[v] ?? v : '');
+
 function CustomerForm({ customer, onSaved, onClose }: {
   customer?: Customer; onSaved: () => void; onClose: () => void;
 }) {
@@ -70,7 +78,16 @@ function CustomerForm({ customer, onSaved, onClose }: {
       <FormTextArea label="Address" value={form.address} onChange={e => set('address', e.target.value)} placeholder="Physical address" />
 
       <div className="grid grid-cols-2 gap-3">
-        <FormInput label="ID Type" value={form.id_type} onChange={e => set('id_type', e.target.value)} placeholder="National ID / Passport / Reg. No." />
+        <FormSelect label="ID Type" value={form.id_type} onChange={e => set('id_type', e.target.value)}>
+          {/* Same 5 options (and values) as the GePG Middleware's own Create Bill
+              form — this is what gets billed to GePG as the payer's ID type. */}
+          <option value="">— Not set —</option>
+          <option value="5">Other ID</option>
+          <option value="1">NIN (National ID)</option>
+          <option value="2">Zanzibar ID</option>
+          <option value="3">Driving licence</option>
+          <option value="4">TIN</option>
+        </FormSelect>
         <FormInput label="ID Number" value={form.id_number} onChange={e => set('id_number', e.target.value)} placeholder="e.g. 19850101-12345-00001-01" />
       </div>
 
@@ -205,7 +222,7 @@ export default function CustomersPage() {
                     {!c.contact_phone && !c.contact_email && '—'}
                   </td>
                   <td className="px-4 py-3 text-gray-600 dark:text-gray-400">
-                    {c.id_number ? <>{c.id_type && <span className="text-xs text-gray-400">{c.id_type}: </span>}{c.id_number}</> : '—'}
+                    {c.id_number ? <>{c.id_type && <span className="text-xs text-gray-400">{idTypeLabel(c.id_type)}: </span>}{c.id_number}</> : '—'}
                   </td>
                   <td className="px-4 py-3">
                     <span className={`px-2.5 py-0.5 text-xs font-medium rounded-full ${c.status === 'active' ? 'bg-green-100 text-green-700 dark:bg-green-500/20 dark:text-green-400' : 'bg-red-100 text-red-700 dark:bg-red-500/20 dark:text-red-400'}`}>

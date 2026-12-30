@@ -1,8 +1,30 @@
 'use strict';
 
+const fs           = require('fs');
 const httpStatus   = require('http-status');
 const catchAsync   = require('../utils/catchAsync');
+const ApiError     = require('../utils/ApiError');
 const invoiceModel = require('../models/invoice.model');
+const gepgInvoices = require('../services/gepgInvoiceService');
+const logger       = require('../config/logger');
+
+// Like catchAsync, but the GePG actions also carry a `problems` list or a
+// Middleware `code`, which the generic error handler doesn't surface — this
+// shapes the response the same rich way without changing that shared handler.
+const gepgAsync = (message, fn) => async (req, res) => {
+  try {
+    const data = await fn(req, res);
+    res.status(httpStatus.OK).json({ status: true, message, data });
+  } catch (error) {
+    if (!(error instanceof ApiError) || !error.isOperational) logger.error(error);
+    res.status(error.statusCode || httpStatus.INTERNAL_SERVER_ERROR).json({
+      status: false,
+      message: error.message || 'Something went wrong',
+      ...(error.problems ? { problems: error.problems } : {}),
+      ...(error.code ? { code: error.code } : {}),
+    });
+  }
+};
 
 // ── Operator config ───────────────────────────────────────────────────────────
 const getOperatorConfig = catchAsync(async (req, res) => {
@@ -58,15 +80,40 @@ const approveInvoice = catchAsync(async (req, res) => {
   res.json(await invoiceModel.approveInvoice(req.params.invoiceId, req.user.user_id));
 });
 
-const cancelInvoice = catchAsync(async (req, res) => {
-  res.json(await invoiceModel.cancelInvoice(
-    req.params.invoiceId, req.user.user_id, req.body.reason || null
-  ));
-});
+// Goes through gepgInvoices (not invoiceModel directly): a bill that is live
+// at GePG has to be cancelled there first, and only once GePG agrees.
+const cancelInvoice = gepgAsync('Invoice cancelled successfully', (req) =>
+  gepgInvoices.cancelInvoice(req.params.invoiceId, req.user.user_id, req.body.reason || null));
 
 const getInvoicePrintData = catchAsync(async (req, res) => {
   res.json(await invoiceModel.getInvoicePrintData(req.params.invoiceId));
 });
+
+// ── GePG Middleware ───────────────────────────────────────────────────────────
+const requestControlNumber = gepgAsync(
+  'Sent to GePG. The control number follows in a moment (use Check status to see it sooner).',
+  (req) => gepgInvoices.sendInvoice(req.params.invoiceId, req.user.user_id));
+
+const checkControlNumber = gepgAsync('Status checked with GePG', (req) =>
+  gepgInvoices.checkInvoice(req.params.invoiceId, req.user.user_id));
+
+// Signed events from the GePG Middleware (control number, payment, cancellation...).
+// NOT behind auth(): the Middleware is not a logged-in user. The request is
+// trusted only when its X-Bridge-Signature matches GEPG_CALLBACK_SECRET,
+// checked against the exact raw bytes (req.rawBody — see app.js).
+const gepgEvents = async (req, res) => {
+  const check = gepgInvoices.verifySignature(process.env.GEPG_CALLBACK_SECRET, req.headers['x-bridge-signature'], req.rawBody);
+  if (!check.ok) return res.status(httpStatus.UNAUTHORIZED).json({ status: false, message: check.reason });
+
+  try {
+    const result = await gepgInvoices.handleEvent(req.body);
+    return res.status(httpStatus.OK).json({ status: true, ...result });
+  } catch (error) {
+    if (error.statusCode && error.statusCode < 500) return res.status(error.statusCode).json({ status: false, message: error.message });
+    logger.error(error);
+    return res.status(httpStatus.INTERNAL_SERVER_ERROR).json({ status: false, message: 'Could not process the event' });
+  }
+};
 
 // ── Billing ────────────────────────────────────────────────────────────────────
 const markAsPaid = catchAsync(async (req, res) => {
@@ -109,10 +156,22 @@ const uploadReceipt = catchAsync(async (req, res) => {
   res.status(httpStatus.CREATED).json(payment);
 });
 
+// Serves one payment's evidence/receipt file — the only way to reach it now
+// (see routes/v1/invoice.route.js: this is behind auth + a download-specific
+// rate limiter, and the file itself lives outside the public /uploads mount).
+const downloadPaymentFile = catchAsync(async (req, res) => {
+  const file = await invoiceModel.getPaymentFile(req.params.invoiceId, req.params.paymentId);
+  if (!file || !file.evidence_path || !fs.existsSync(file.evidence_path)) {
+    throw new ApiError(httpStatus.NOT_FOUND, 'File not found');
+  }
+  res.download(file.evidence_path, file.evidence_name || undefined);
+});
+
 module.exports = {
   getOperatorConfig, updateOperatorConfig,
   createInvoiceItem, getInvoiceItems, getInvoiceItem, updateInvoiceItem, deleteInvoiceItem,
   createInvoice, getInvoices, getInvoice, updateInvoice,
   approveInvoice, cancelInvoice, getInvoicePrintData,
-  markAsPaid, uploadEvidence, uploadReceipt,
+  requestControlNumber, checkControlNumber, gepgEvents,
+  markAsPaid, uploadEvidence, uploadReceipt, downloadPaymentFile,
 };

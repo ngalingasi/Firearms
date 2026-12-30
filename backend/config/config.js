@@ -35,6 +35,13 @@ const envVarsSchema = Joi.object()
     // File Upload
     UPLOAD_DIR: Joi.string().default('uploads'),
     MAX_FILE_SIZE: Joi.number().default(10485760), // 10MB
+    // GePG Middleware — read directly from process.env by services/gepgMiddleware.js
+    // (not threaded through module.exports below), same as the rest of this file's
+    // conventions for optional integrations.
+    GEPG_MIDDLEWARE_ENABLED: Joi.boolean().default(false),
+    GEPG_MIDDLEWARE_URL: Joi.string().description('e.g. https://middleware.tpfcs.co.tz'),
+    GEPG_MIDDLEWARE_API_KEY: Joi.string().description('Issued to Firearms on the Middleware\'s API Keys page'),
+    GEPG_CALLBACK_SECRET: Joi.string().description('Verifies X-Bridge-Signature on incoming webhook events'),
   })
   .unknown();
 

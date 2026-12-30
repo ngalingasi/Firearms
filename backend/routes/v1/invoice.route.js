@@ -1,32 +1,23 @@
 'use strict';
 
 const express = require('express');
-const multer  = require('multer');
 const path    = require('path');
 const auth    = require('../../middlewares/auth');
+const secureUpload = require('../../middlewares/secureUpload');
+const { fileDownloadLimiter } = require('../../middlewares/rateLimiter');
 const ctrl    = require('../../controllers/invoice.controller');
 
 const router = express.Router();
 
-// Multer for payment evidence/receipt uploads — reuse existing uploads folder
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => cb(null, path.join(process.cwd(), 'uploads')),
-  filename:    (req, file, cb) => {
-    const ts     = Date.now();
-    const ext    = path.extname(file.originalname);
-    const prefix = req.path.endsWith('/receipt') ? 'receipt' : 'evidence';
-    cb(null, `${prefix}_${ts}${ext}`);
-  },
-});
-const upload = multer({
-  storage,
-  limits:    { fileSize: 10 * 1024 * 1024 },  // 10MB
-  fileFilter: (req, file, cb) => {
-    const allowed = ['.pdf', '.jpg', '.jpeg', '.png'];
-    if (allowed.includes(path.extname(file.originalname).toLowerCase())) cb(null, true);
-    else cb(new Error('Only PDF and image files are allowed'));
-  },
-});
+// Payment evidence/receipt uploads — PDF or image only, content checked
+// (not just the extension), random filenames. Stored under a folder that is
+// NOT inside the public /uploads static mount (see app.js) — these are
+// financial documents and must only ever be reachable through the
+// auth()-gated /:invoiceId/payments/:paymentId/file route below, never by
+// guessing a static URL.
+const uploadDir      = path.join(process.cwd(), 'secure-uploads', 'invoices');
+const uploadEvidence = secureUpload({ dir: uploadDir, prefix: 'evidence' });
+const uploadReceipt  = secureUpload({ dir: uploadDir, prefix: 'receipt' });
 
 // ── Operator config (training_system_admin only) ──────────────────────────────
 router.route('/operator-config')
@@ -56,19 +47,35 @@ router.post('/:invoiceId/approve', auth('manageInvoices'), ctrl.approveInvoice);
 router.post('/:invoiceId/cancel',  auth('manageInvoices'), ctrl.cancelInvoice);
 router.get('/:invoiceId/print',    auth('viewInvoices'),   ctrl.getInvoicePrintData);
 
+// ── GePG Middleware (request/check a control number) ──────────────────────────
+router.post('/:invoiceId/request-control-number', auth('manageInvoices'), ctrl.requestControlNumber);
+router.post('/:invoiceId/check-control-number',   auth('manageInvoices'), ctrl.checkControlNumber);
+
+// Signed events from the Middleware — not a logged-in user, trusted only by
+// its signature (see ctrl.gepgEvents / app.js's rawBody capture for this path).
+router.post('/gepg/events', ctrl.gepgEvents);
+
 // ── Billing actions (finance_officer) ────────────────────────────────────────────
 router.post('/:invoiceId/mark-paid', auth('managePayments'), ctrl.markAsPaid);
 
 // finance_officer: upload proof of payment (bank slip, transfer confirmation)
 router.post('/:invoiceId/evidence',
   auth('managePayments'),
-  upload.single('evidence'),
+  ...uploadEvidence.single('evidence'),
   ctrl.uploadEvidence);
 
 // training_system_admin: issue the official payment receipt back to the customer
 router.post('/:invoiceId/receipt',
   auth('managePayments'),
-  upload.single('receipt'),
+  ...uploadReceipt.single('receipt'),
   ctrl.uploadReceipt);
+
+// Download one payment's evidence/receipt file. Same permission as viewing
+// the invoice itself; rate-limited since the only thing standing between a
+// valid account and someone else's financial document is this check.
+router.get('/:invoiceId/payments/:paymentId/file',
+  auth('viewInvoices'),
+  fileDownloadLimiter,
+  ctrl.downloadPaymentFile);
 
 module.exports = router;

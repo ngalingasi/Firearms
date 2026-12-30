@@ -253,6 +253,8 @@ export interface InvoiceItem {
   description?:   string | null;
   default_rate:   number;
   unit:           string;
+  // GePG revenue code billed for this item — lines copy it at invoice creation.
+  gfs_code?:      string | null;
   status:         'active' | 'inactive';
 }
 
@@ -268,21 +270,37 @@ export interface InvoiceLineItem {
   unit:                     string;
   quantity:                 number;
   unit_price:               number;
+  gfs_code?:                string | null;
   line_total:               number;
+  sort_order:               number;
+}
+
+export interface InvoiceParticipant {
+  invoice_participant_id: number;
+  invoice_id:               number;
+  attendee_id?:             number | null;
+  full_name:                string;
+  mobile:                   string;
+  amount:                   number;
   sort_order:               number;
 }
 
 export interface InvoicePayment {
   payment_id:         number;
   invoice_id:           number;
-  document_type:        'evidence' | 'receipt';
+  source:               'manual' | 'gepg';
+  document_type?:       'evidence' | 'receipt' | null;
   amount_paid:          number;
   payment_method?:      string | null;
   payment_reference?:   string | null;
+  gepg_transaction_id?: string | null;
+  gepg_receipt?:        string | null;
+  channel?:             string | null;
+  psp_name?:            string | null;
   paid_at:              string;
   paid_by?:             number | null;
   paid_by_name?:        string | null;
-  evidence_path?:       string | null;
+  // The API never sends an absolute server path (deliberately), only this filename.
   evidence_name?:       string | null;
   notes?:               string | null;
 }
@@ -293,6 +311,7 @@ export interface Invoice {
   customer_id:               number;
   customer_full_name?:       string | null;
   customer_company_name?:    string | null;
+  customer_type?:            'individual' | 'company' | null;
   customer_address?:         string | null;
   customer_phone?:           string | null;
   customer_email?:           string | null;
@@ -311,6 +330,17 @@ export interface Invoice {
   withholding_tax_amount:    number;
   vat_amount:                number;
   total_amount:              number;
+  // GePG billPayOption: 1 full,2 partial,3 exact,4 any,5 limited
+  pay_option:                1 | 2 | 3 | 4 | 5;
+  min_pay_amount?:           number | null;
+  control_number?:           string | null;
+  control_number_status:    'none' | 'requested' | 'issued' | 'failed' | 'cancelled' | 'expired';
+  gepg_ref?:                 string | null;
+  gepg_sent_at?:             string | null;
+  gepg_sent_amount?:         number | null;
+  gepg_status_checked_at?:   string | null;
+  gepg_failure_code?:        string | null;
+  gepg_failure_reason?:      string | null;
   approved_by_name?:         string | null;
   approved_at?:              string | null;
   paid_at?:                  string | null;
@@ -320,6 +350,7 @@ export interface Invoice {
   created_by_name?:          string | null;
   line_count?:               number;
   line_items?:               InvoiceLineItem[];
+  participants?:             InvoiceParticipant[];
   payments?:                 InvoicePayment[];
 }
 

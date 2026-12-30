@@ -25,6 +25,15 @@ function printInvoice(inv: Invoice, operator: OperatorConfig | null) {
       <td style="text-align:right;font-weight:700">${money(l.line_total)}</td>
     </tr>`).join('');
 
+  const participantRows = (inv.participants || []).map((pt, idx) => `
+    <tr><td>${idx + 1}</td><td>${pt.full_name}</td><td>${pt.mobile}</td>
+      <td style="text-align:right;font-weight:700">${money(pt.amount)}</td></tr>`).join('');
+  const participantsBlock = participantRows ? `
+  <table class="inv-table" style="margin-top:10px">
+    <thead><tr><th style="width:4%">S/N</th><th>Participant</th><th style="width:22%">Mobile</th>
+      <th style="width:16%;text-align:right">Amount</th></tr></thead>
+    <tbody>${participantRows}</tbody>
+  </table>` : '';
   const operatorLine = operator
     ? [operator.address, operator.phone, operator.email].filter(Boolean).join(' | ')
     : '';
@@ -81,6 +90,7 @@ function printInvoice(inv: Invoice, operator: OperatorConfig | null) {
     </tr></thead>
     <tbody>${lineRows}</tbody>
   </table>
+  ${participantsBlock}
   <table class="totals">
     <tr><td>SUB TOTAL</td><td style="text-align:right">${money(inv.subtotal)}</td></tr>
     ${inv.vat_enabled ? `<tr><td>VAT (${Number(inv.vat_rate).toFixed(0)}%)</td><td style="text-align:right">${money(inv.vat_amount)}</td></tr>` : ''}
@@ -98,6 +108,91 @@ function printInvoice(inv: Invoice, operator: OperatorConfig | null) {
   w.onload = () => { w.focus(); w.print(); };
 }
 
+const CONTROL_NUMBER_LABELS: Record<Invoice['control_number_status'], string> = {
+  none: 'Not sent', requested: 'Waiting for GePG', issued: 'Control number issued',
+  failed: 'Refused by GePG', cancelled: 'Cancelled at GePG', expired: 'Expired',
+};
+const CONTROL_NUMBER_STYLES: Record<Invoice['control_number_status'], string> = {
+  none:      'bg-gray-100 text-gray-500 dark:bg-gray-700 dark:text-gray-400',
+  requested: 'bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-400',
+  issued:    'bg-green-100 text-green-700 dark:bg-green-500/20 dark:text-green-400',
+  failed:    'bg-red-100 text-red-700 dark:bg-red-500/20 dark:text-red-400',
+  cancelled: 'bg-gray-100 text-gray-500 dark:bg-gray-700 dark:text-gray-400',
+  expired:   'bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-400',
+};
+
+function GepgControlNumberSection({ invoice, busy, note, onDismissNote, onRequest, onCheck }: {
+  invoice: Invoice; busy: boolean; note: { type: 'ok' | 'error' | 'info'; text: string } | null;
+  onDismissNote: () => void; onRequest: () => void; onCheck: () => void;
+}) {
+  const cns = invoice.control_number_status;
+  const canSend = ['invoiced', 'approved'].includes(invoice.status) && ['none', 'failed'].includes(cns);
+  const canCheck = !!invoice.gepg_ref && ['requested', 'issued'].includes(cns) && !['paid', 'cancelled'].includes(invoice.status);
+  const noteCls = note?.type === 'error'
+    ? 'bg-red-50 dark:bg-red-500/10 border-red-200 text-red-600'
+    : note?.type === 'ok'
+    ? 'bg-green-50 dark:bg-green-500/10 border-green-200 text-green-700'
+    : 'bg-blue-50 dark:bg-blue-500/10 border-blue-200 text-blue-700';
+
+  return (
+    <div className="border-t border-gray-100 dark:border-gray-800 pt-4 space-y-3">
+      <div className="flex items-center justify-between flex-wrap gap-3">
+        <div className="flex items-center gap-2">
+          <h2 className="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide">GePG Control Number</h2>
+          <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${CONTROL_NUMBER_STYLES[cns]}`}>{CONTROL_NUMBER_LABELS[cns]}</span>
+        </div>
+        <div className="flex items-center gap-2">
+          {canSend && (
+            <button type="button" onClick={onRequest} disabled={busy}
+              className="px-3 py-1.5 text-xs font-medium bg-purple-600 hover:bg-purple-700 disabled:opacity-50 text-white rounded-md">
+              {busy ? 'Sending...' : cns === 'failed' ? 'Send again' : 'Request control number'}
+            </button>
+          )}
+          {canCheck && (
+            <button type="button" onClick={onCheck} disabled={busy}
+              className="px-3 py-1.5 text-xs font-medium border border-purple-200 text-purple-600 hover:bg-purple-50 dark:hover:bg-purple-500/10 disabled:opacity-50 rounded-md">
+              {busy ? 'Checking...' : 'Check status'}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {cns === 'none' && (
+        <p className="text-xs text-gray-500 dark:text-gray-400">
+          Not sent to GePG yet. Each line needs a GFS code and the invoice needs a due date (the bill's expiry date at GePG).
+        </p>
+      )}
+      {cns === 'requested' && (
+        <p className="text-xs text-gray-500 dark:text-gray-400">
+          Sent to GePG{invoice.gepg_sent_at ? ` on ${invoice.gepg_sent_at.slice(0, 10)}` : ''}. GePG is preparing the control number; it appears here by itself. If it takes long, use Check status.
+        </p>
+      )}
+      {cns === 'issued' && (
+        <div>
+          <p className="text-2xl font-bold tracking-wide text-gray-800 dark:text-white font-mono">{invoice.control_number}</p>
+          <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">Give this number to the customer to pay at any bank or mobile money. Payments arrive here automatically.</p>
+        </div>
+      )}
+      {cns === 'failed' && (
+        <p className="text-xs text-red-600">
+          GePG refused this bill{invoice.gepg_failure_code ? ` (code ${invoice.gepg_failure_code})` : ''}: {invoice.gepg_failure_reason || 'no reason was given'}. Fix the invoice, then send it again.
+        </p>
+      )}
+      {cns === 'cancelled' && <p className="text-xs text-gray-500 dark:text-gray-400">The bill was cancelled at GePG, so its control number can no longer be paid.</p>}
+      {cns === 'expired' && <p className="text-xs text-gray-500 dark:text-gray-400">The bill expired at GePG. Cancel this invoice and create a new one if the customer still has to pay.</p>}
+
+      {note && (
+        <div className={`p-2.5 rounded-lg border text-xs ${noteCls}`}>
+          <div className="flex items-start justify-between gap-3">
+            <span>{note.text}</span>
+            <button type="button" onClick={onDismissNote} className="text-[11px] underline flex-shrink-0">Dismiss</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function InvoiceDetailPage() {
   const navigate = useNavigate();
   const { invoiceId } = useParams<{ invoiceId: string }>();
@@ -107,17 +202,20 @@ export default function InvoiceDetailPage() {
   const [busy, setBusy] = useState(false);
   const [cancelReason, setCancelReason] = useState('');
   const [showCancelBox, setShowCancelBox] = useState(false);
+  // the last thing GePG told us after a send/check, kept on screen (a toast disappears in a few seconds)
+  const [gepgNote, setGepgNote] = useState<{ type: 'ok' | 'error' | 'info'; text: string } | null>(null);
+  const [gepgBusy, setGepgBusy] = useState(false);
   const evidenceInputRef = useRef<HTMLInputElement>(null);
   const receiptInputRef  = useRef<HTMLInputElement>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const res = await invoicesApi.get(Number(invoiceId));
       setInvoice(res.data);
     } catch (err: any) {
-      toast.error('Failed to load invoice', err?.response?.data?.message ?? 'Please try again');
-    } finally { setLoading(false); }
+      if (!silent) toast.error('Failed to load invoice', err?.response?.data?.message ?? 'Please try again');
+    } finally { if (!silent) setLoading(false); }
   }, [invoiceId]);
 
   useEffect(() => { load(); }, [load]);
@@ -125,6 +223,21 @@ export default function InvoiceDetailPage() {
   useEffect(() => {
     invoicesApi.getOperatorConfig().then(res => setOperator(res.data)).catch(() => {});
   }, []);
+
+  // the "sent, waiting" note only makes sense while waiting; drop it once GePG has answered
+  const gepgState = invoice?.control_number_status;
+  useEffect(() => {
+    if (gepgState && gepgState !== 'requested') setGepgNote((n) => (n && n.type === 'info' ? null : n));
+  }, [gepgState]);
+
+  // while GePG has not given the control number yet, look again every 8 seconds
+  // (a webhook usually beats this, but it's the safety net while one isn't wired up yet)
+  const waitingOnGepg = invoice?.control_number_status === 'requested';
+  useEffect(() => {
+    if (!waitingOnGepg) return;
+    const t = setInterval(() => load(true), 8000);
+    return () => clearInterval(t);
+  }, [waitingOnGepg, load]);
 
   const approve = async () => {
     setBusy(true);
@@ -134,10 +247,38 @@ export default function InvoiceDetailPage() {
   };
 
   const cancel = async () => {
-    setBusy(true);
+    setBusy(true); setGepgNote(null);
     try { await invoicesApi.cancel(Number(invoiceId), cancelReason || undefined); toast.success('Invoice cancelled'); setShowCancelBox(false); await load(); }
-    catch (err: any) { toast.error('Cancel failed', err?.response?.data?.message ?? 'Please try again'); }
+    catch (err: any) {
+      const msg = err?.response?.data?.problems?.join(' ') || err?.response?.data?.message || 'Please try again';
+      setGepgNote({ type: 'error', text: msg });
+      toast.error('Cancel failed', msg);
+    }
     finally { setBusy(false); }
+  };
+
+  const requestControlNumber = async () => {
+    setGepgBusy(true); setGepgNote(null);
+    try {
+      const res = await invoicesApi.requestControlNumber(Number(invoiceId));
+      setGepgNote({ type: 'info', text: res.data?.message || 'Sent to GePG.' });
+      await load();
+    } catch (err: any) {
+      const msg = err?.response?.data?.problems?.join(' ') || err?.response?.data?.message || 'Could not send the invoice to GePG';
+      setGepgNote({ type: 'error', text: msg });
+    } finally { setGepgBusy(false); }
+  };
+
+  // ask the Middleware for the latest, instead of waiting for a webhook
+  const checkStatus = async () => {
+    setGepgBusy(true); setGepgNote(null);
+    try {
+      const res = await invoicesApi.checkControlNumber(Number(invoiceId));
+      setGepgNote({ type: 'ok', text: res.data?.data?.outcome || 'Checked with GePG.' });
+      await load();
+    } catch (err: any) {
+      setGepgNote({ type: 'error', text: err?.response?.data?.message || 'Could not check with GePG' });
+    } finally { setGepgBusy(false); }
   };
 
   const markPaid = async () => {
@@ -159,6 +300,24 @@ export default function InvoiceDetailPage() {
     } catch (err: any) {
       toast.error('Upload failed', err?.response?.data?.message ?? 'Please try again');
     } finally { setBusy(false); }
+  };
+
+  // The file isn't at a public URL, so a plain link can't carry the auth
+  // header — fetch it as a blob and hand the browser a local object URL instead.
+  const downloadFile = async (paymentId: number, filename?: string | null) => {
+    try {
+      const res = await invoicesApi.downloadPaymentFile(Number(invoiceId), paymentId);
+      const url = window.URL.createObjectURL(new Blob([res.data]));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename || `payment-${paymentId}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+    } catch {
+      toast.error('Download failed', 'Could not fetch the file. Please try again.');
+    }
   };
 
   if (loading || !invoice) return <div className="h-60 flex items-center justify-center text-gray-400 text-sm">Loading...</div>;
@@ -222,6 +381,31 @@ export default function InvoiceDetailPage() {
               </tbody>
             </table>
           </div>
+          {invoice.participants && invoice.participants.length > 0 && (
+            <div className="mt-4">
+              <p className="text-xs font-medium text-gray-500 dark:text-gray-400 mb-2">Participants</p>
+              <div className="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden">
+                <table className="w-full text-xs">
+                  <thead className="bg-gray-50 dark:bg-gray-800/50">
+                    <tr>
+                      <th className="px-3 py-2 text-left text-gray-500 dark:text-gray-400">Full Name</th>
+                      <th className="px-3 py-2 text-left text-gray-500 dark:text-gray-400">Mobile</th>
+                      <th className="px-3 py-2 text-right text-gray-500 dark:text-gray-400">Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
+                    {invoice.participants.map(pt => (
+                      <tr key={pt.invoice_participant_id}>
+                        <td className="px-3 py-2 text-gray-700 dark:text-gray-300">{pt.full_name}</td>
+                        <td className="px-3 py-2 text-gray-600 dark:text-gray-400">{pt.mobile}</td>
+                        <td className="px-3 py-2 text-right text-gray-800 dark:text-white">{money(pt.amount)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
           <div className="mt-2 space-y-1 text-sm max-w-xs ml-auto">
             <div className="flex justify-between text-gray-600 dark:text-gray-400"><span>Subtotal</span><span>{money(invoice.subtotal)}</span></div>
             {!!invoice.vat_enabled && <div className="flex justify-between text-gray-600 dark:text-gray-400"><span>+ VAT ({invoice.vat_rate}%)</span><span>{money(invoice.vat_amount)}</span></div>}
@@ -229,6 +413,17 @@ export default function InvoiceDetailPage() {
             <div className="flex justify-between font-semibold text-gray-800 dark:text-white border-t border-gray-200 dark:border-gray-700 pt-1"><span>Total</span><span>{money(invoice.total_amount)}</span></div>
           </div>
         </div>
+
+        {(['invoiced', 'approved'].includes(invoice.status) || invoice.control_number_status !== 'none') && (
+          <GepgControlNumberSection
+            invoice={invoice}
+            busy={gepgBusy}
+            note={gepgNote}
+            onDismissNote={() => setGepgNote(null)}
+            onRequest={requestControlNumber}
+            onCheck={checkStatus}
+          />
+        )}
 
         {invoice.notes && (
           <div>
@@ -239,12 +434,29 @@ export default function InvoiceDetailPage() {
 
         {invoice.payments && invoice.payments.length > 0 && (
           <div>
-            <p className="text-xs font-medium text-gray-500 dark:text-gray-400 mb-2">Payment Documents</p>
+            <p className="text-xs font-medium text-gray-500 dark:text-gray-400 mb-2">Payment Documents &amp; History</p>
             <ul className="space-y-1">
               {invoice.payments.map(p => (
                 <li key={p.payment_id} className="text-xs text-gray-600 dark:text-gray-400 flex items-center justify-between">
-                  <span className="capitalize">{p.document_type}{p.evidence_name ? `: ${p.evidence_name}` : ''}</span>
-                  <span className="text-gray-400">{p.paid_by_name}</span>
+                  {p.source === 'gepg' ? (
+                    <span>
+                      <span className="font-medium text-gray-800 dark:text-white">{money(p.amount_paid)}</span>
+                      <span className="text-gray-400 ml-2">via GePG</span>
+                      {(p.psp_name || p.channel || p.gepg_receipt) && (
+                        <span className="block text-[11px] text-gray-400 mt-0.5">
+                          {[p.psp_name, p.channel && `channel ${p.channel}`, p.gepg_receipt && `receipt ${p.gepg_receipt}`].filter(Boolean).join(' · ')}
+                        </span>
+                      )}
+                    </span>
+                  ) : p.evidence_name ? (
+                    <button type="button" onClick={() => downloadFile(p.payment_id, p.evidence_name)}
+                      className="capitalize text-brand-600 dark:text-brand-400 hover:underline text-left">
+                      {p.document_type}: {p.evidence_name}
+                    </button>
+                  ) : (
+                    <span className="capitalize">{p.document_type}</span>
+                  )}
+                  <span className="text-gray-400">{p.paid_by_name || p.paid_at?.slice(0, 10)}</span>
                 </li>
               ))}
             </ul>

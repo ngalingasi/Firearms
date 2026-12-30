@@ -30,6 +30,8 @@ import InvoicesPage         from "./pages/Invoices/InvoicesPage";
 import InvoiceFormPage      from "./pages/Invoices/InvoiceFormPage";
 import InvoiceDetailPage    from "./pages/Invoices/InvoiceDetailPage";
 import InvoiceItemsPage     from "./pages/Invoices/InvoiceItemsPage";
+import InvoiceSetupPage     from "./pages/Invoices/InvoiceSetupPage";
+import GfsCodesPage         from "./pages/Invoices/GfsCodesPage";
 import ExpensesPage         from "./pages/Expenses/ExpensesPage";
 import ExpenseFormPage      from "./pages/Expenses/ExpenseFormPage";
 import ExpenseDetailPage    from "./pages/Expenses/ExpenseDetailPage";
@@ -94,6 +96,7 @@ export default function App() {
             <Route element={<AppLayout />}>
               <Route path="/invoices" element={<InvoicesPage />} />
               <Route path="/invoices/new" element={<InvoiceFormPage />} />
+              <Route path="/invoices/setup" element={<InvoiceSetupPage />} />
               <Route path="/invoices/items" element={<InvoiceItemsPage />} />
               <Route path="/invoices/:invoiceId/edit" element={<InvoiceFormPage />} />
               <Route path="/invoices/:invoiceId" element={<InvoiceDetailPage />} />
@@ -109,6 +112,13 @@ export default function App() {
           <Route element={<ProtectedRoute allowedRoles={["training_system_admin", "training_admin"]} />}>
             <Route element={<AppLayout />}>
               <Route path="/users" element={<UsersPage />} />
+            </Route>
+          </Route>
+
+          {/* ── System admin only (matches manageSystemSettings right) ──────── */}
+          <Route element={<ProtectedRoute allowedRoles={["training_system_admin"]} />}>
+            <Route element={<AppLayout />}>
+              <Route path="/invoices/gfs-codes" element={<GfsCodesPage />} />
             </Route>
           </Route>
 

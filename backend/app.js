@@ -43,7 +43,13 @@ app.use(helmet({
 }));
 
 // ── Body parsing ──────────────────────────────────────────────────────────────
-app.use(express.json());
+// The GePG Middleware signs the exact bytes it sends, so that one route keeps
+// the raw body (req.rawBody) next to the parsed one. Every other route is untouched.
+app.use(express.json({
+  verify: (req, res, buf) => {
+    if (req.originalUrl.startsWith('/api/invoices/gepg/events')) req.rawBody = buf;
+  },
+}));
 app.use(express.urlencoded({ extended: true }));
 app.use(xss());
 app.use(compression());

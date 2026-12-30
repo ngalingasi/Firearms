@@ -4,6 +4,8 @@ import { invoicesApi } from '../../api';
 import type { Invoice, OperatorConfig } from '../../types';
 import { FormTextArea } from '../../components/tpfcs/FormField';
 import { toast } from '../../components/tpfcs/Toast';
+import { openBrandedPrint, LOGO_URL } from '../../utils/printShell';
+import { amountInWords } from '../../utils/numberToWords';
 
 const STATUS_STYLES: Record<Invoice['status'], string> = {
   invoiced:  'bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-400',
@@ -14,6 +16,15 @@ const STATUS_STYLES: Record<Invoice['status'], string> = {
 
 const money = (n: number | undefined | null) => (n ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const customerName = (inv: Invoice) => inv.customer_company_name || inv.customer_full_name || `Customer #${inv.customer_id}`;
+
+// 04-Dec-2026
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const dmy = (v?: string | null) => {
+  if (!v) return '';
+  const d = new Date(v);
+  if (isNaN(d.getTime())) return v;
+  return `${String(d.getDate()).padStart(2, '0')}-${MONTHS[d.getMonth()]}-${d.getFullYear()}`;
+};
 
 function printInvoice(inv: Invoice, operator: OperatorConfig | null) {
   const lineRows = (inv.line_items || []).map((l, idx) => `
@@ -34,53 +45,84 @@ function printInvoice(inv: Invoice, operator: OperatorConfig | null) {
       <th style="width:16%;text-align:right">Amount</th></tr></thead>
     <tbody>${participantRows}</tbody>
   </table>` : '';
-  const operatorLine = operator
-    ? [operator.address, operator.phone, operator.email].filter(Boolean).join(' | ')
-    : '';
+
+  const operatorLine = operator ? [operator.address, operator.phone, operator.email].filter(Boolean).join(' · ') : '';
   const taxLine = operator && (operator.tin || operator.vrn)
-    ? [operator.tin ? `TIN: ${operator.tin}` : '', operator.vrn ? `VRN: ${operator.vrn}` : ''].filter(Boolean).join('  ·  ')
+    ? [operator.tin ? `TIN: ${operator.tin}` : '', operator.vrn ? `VRN: ${operator.vrn}` : ''].filter(Boolean).join('   ·   ')
     : '';
   const bankLine = operator && operator.bank_name
-    ? `Bank: ${operator.bank_name}${operator.bank_account ? ` · A/C: ${operator.bank_account}` : ''}${operator.bank_branch ? ` · Branch: ${operator.bank_branch}` : ''}`
+    ? `<strong>Bank:</strong> ${operator.bank_name}${operator.bank_account ? ` · A/C: ${operator.bank_account}` : ''}${operator.bank_branch ? ` · Branch: ${operator.bank_branch}` : ''}`
     : '';
 
-  const html = `<!DOCTYPE html><html><head><meta charset="utf-8">
-  <title>Invoice ${inv.invoice_number}</title>
-  <style>
-    *{box-sizing:border-box;margin:0;padding:0}
-    body{font-family:Arial,Helvetica,sans-serif;font-size:10pt;color:#000;background:#fff}
-    .header{font-size:13pt;font-weight:900;text-align:center;letter-spacing:1px}
-    .sub-header{font-size:8.5pt;text-align:center;color:#444;margin-bottom:2px}
-    .tax-line{font-size:8pt;text-align:center;color:#444;margin-bottom:4px}
-    .divider{border-top:2px solid #000;margin:8px 0}
-    .meta-table{width:100%;border-collapse:collapse;margin-bottom:10px}
-    .meta-table td{padding:3px 6px;font-size:9pt;vertical-align:top}
-    .meta-table td.label{font-weight:700;white-space:nowrap;width:130px}
-    .status-badge{display:inline-block;padding:2px 8px;border-radius:10px;font-size:8pt;font-weight:700;text-transform:uppercase;background:#eee}
+  const billTo = [
+    `<div class="bt-title">Bill To:</div>`,
+    `<div>${customerName(inv)}</div>`,
+    inv.customer_phone ? `<div>${inv.customer_phone}</div>` : '',
+    inv.customer_email ? `<div>${inv.customer_email}</div>` : '',
+  ].join('');
+
+  const paymentStatus = inv.status === 'paid' ? 'PAID' : inv.status === 'cancelled' ? 'CANCELLED' : inv.status === 'approved' ? 'APPROVED' : 'UNPAID';
+  const details = [
+    `<div><strong>Invoice#:</strong> ${inv.invoice_number}</div>`,
+    `<div><strong>Issued:</strong> ${dmy(inv.issued_date)}</div>`,
+    inv.due_date ? `<div><strong>Due:</strong> ${dmy(inv.due_date)}</div>` : '',
+    `<div><strong>Status:</strong> <span class="status-pill status-${inv.status}">${paymentStatus}</span></div>`,
+    `<div><strong>Printed:</strong> ${dmy(new Date().toISOString())}</div>`,
+  ].join('');
+
+  const controlNumberBlock = inv.control_number && inv.control_number_status === 'issued'
+    ? `<div class="pay-title"><strong>Payment Details:</strong></div>
+       <div>Pay via GePG Control Number: <strong>${inv.control_number}</strong></div>`
+    : '';
+
+  const css = `
+    body{font-family:Arial,Helvetica,sans-serif;font-size:10pt;color:#000}
+    .op-header{display:flex;align-items:center;gap:14px;margin-bottom:10px}
+    .op-header img{width:20mm;height:20mm;object-fit:contain;flex-shrink:0}
+    .op-name{font-size:14pt;font-weight:900;letter-spacing:0.5px}
+    .op-line{font-size:8.5pt;color:#444;margin-top:2px}
+    .divider{border-top:2px solid #1b2a4a;margin:0 0 14px}
+    .doc-title{font-size:13pt;font-weight:900;text-align:center;letter-spacing:1px;margin-bottom:14px}
+    .head-table{width:100%;border-collapse:collapse;margin-bottom:16px}
+    .head-table td{vertical-align:top;font-size:10pt;line-height:1.7}
+    .head-table td.bill-to{width:55%;text-align:left}
+    .head-table td.inv-details{width:45%;text-align:right}
+    .bt-title{font-weight:700}
+    .status-pill{display:inline-block;padding:2px 10px;border-radius:10px;font-size:8pt;font-weight:700;background:#eee}
+    .status-pill.status-paid{background:#d1fae5;color:#065f46}
+    .status-pill.status-approved{background:#ffedd5;color:#9a3412}
+    .status-pill.status-invoiced{background:#dbeafe;color:#1e3a8a}
+    .status-pill.status-cancelled{background:#fee2e2;color:#991b1b}
     .inv-table{width:100%;border-collapse:collapse;margin-bottom:12px}
-    .inv-table thead tr{background:#333;color:#fff}
-    .inv-table th{padding:6px 8px;text-align:left;font-size:8pt;text-transform:uppercase;border-right:1px solid #555;font-weight:700}
+    .inv-table thead tr{background:#1b2a4a;color:#fff}
+    .inv-table th{padding:6px 8px;text-align:left;font-size:8pt;text-transform:uppercase;border-right:1px solid #33446b;font-weight:700}
     .inv-table th:last-child{border-right:none}
     .inv-table td{padding:5px 8px;font-size:9pt;border-bottom:1px solid #ddd;border-right:1px solid #ddd}
     .inv-table td:last-child{border-right:none}
     .totals{width:300px;margin-left:auto;border-collapse:collapse}
     .totals td{padding:4px 8px;font-size:10pt;border-bottom:1px solid #eee}
     .totals .total-row{font-weight:900;font-size:11pt;border-top:2px solid #000}
+    .after-totals{margin-top:16px;font-size:10pt;line-height:1.7}
+    .after-totals .pay-title{margin-top:4px}
     .notes{margin-top:12px;font-size:8.5pt;color:#444;border-top:1px solid #ccc;padding-top:8px}
     .footer{margin-top:16px;font-size:8pt;color:#666;text-align:center}
-    @page{size:A4;margin:12mm 15mm}
-  </style></head><body>
-  <div class="header">${operator?.name ?? 'Firearm Training'}</div>
-  ${operatorLine ? `<div class="sub-header">${operatorLine}</div>` : ''}
-  ${taxLine ? `<div class="tax-line">${taxLine}</div>` : ''}
+  `;
+
+  const body = `
+  <div class="op-header">
+    <img src="${LOGO_URL}" alt="Logo" />
+    <div>
+      <div class="op-name">${operator?.name ?? 'Firearm Training Management System'}</div>
+      ${operatorLine ? `<div class="op-line">${operatorLine}</div>` : ''}
+      ${taxLine ? `<div class="op-line">${taxLine}</div>` : ''}
+    </div>
+  </div>
   <div class="divider"></div>
-  <table class="meta-table">
-    <tr><td class="label">Date</td><td>${inv.issued_date?.slice(0, 10) ?? ''}</td>
-        <td style="text-align:right"></td><td style="text-align:right"><strong>${customerName(inv)}</strong></td></tr>
-    <tr><td class="label">Invoice No:</td><td><strong>${inv.invoice_number}</strong></td>
-        <td></td><td style="text-align:right"><span class="status-badge">${inv.status}</span></td></tr>
-    ${inv.due_date ? `<tr><td class="label">Due Date</td><td>${inv.due_date.slice(0, 10)}</td><td></td><td></td></tr>` : ''}
-  </table>
+  <div class="doc-title">INVOICE</div>
+  <table class="head-table"><tr>
+    <td class="bill-to">${billTo}</td>
+    <td class="inv-details">${details}</td>
+  </tr></table>
   <table class="inv-table">
     <thead><tr>
       <th style="width:4%">S/N</th><th>Details</th>
@@ -97,15 +139,15 @@ function printInvoice(inv: Invoice, operator: OperatorConfig | null) {
     ${inv.wht_enabled ? `<tr><td>WITHHOLDING TAX (${Number(inv.withholding_tax_rate).toFixed(0)}%)</td><td style="text-align:right">-${money(inv.withholding_tax_amount)}</td></tr>` : ''}
     <tr class="total-row"><td>TOTAL</td><td style="text-align:right">${money(inv.total_amount)}</td></tr>
   </table>
+  <div class="after-totals">
+    <div><strong>Amount in Words:</strong> ${amountInWords(inv.total_amount)}</div>
+    ${controlNumberBlock}
+  </div>
   ${inv.notes ? `<div class="notes">${String(inv.notes).replace(/\n/g, '<br>')}</div>` : ''}
   ${bankLine ? `<div class="notes">${bankLine}</div>` : ''}
-  <div class="footer">${inv.invoice_number}</div>
-  </body></html>`;
+  <div class="footer">${inv.invoice_number}</div>`;
 
-  const w = window.open('', '_blank', 'width=900,height=700');
-  if (!w) return;
-  w.document.open(); w.document.write(html); w.document.close();
-  w.onload = () => { w.focus(); w.print(); };
+  openBrandedPrint({ title: `Invoice ${inv.invoice_number}`, body, css, features: 'width=900,height=700' });
 }
 
 const CONTROL_NUMBER_LABELS: Record<Invoice['control_number_status'], string> = {
